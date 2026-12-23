@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- Runtime moved from Node.js 24 to Node.js 26 LTS (Dockerfile NodeSource repository and CI).
+- Python pins: `pillow` 12.3.0 -> 13.0.0 (security fixes), `trimesh` 4.11.5 -> 5.2.6, `numpy` 2.4.4 -> 2.5.5, `scipy` 1.17.1 -> 1.18.1, `lxml` 6.1.3 -> 6.2.1, `networkx` 3.4.2 -> 3.7, `numpy-stl` 3.2.0 -> 4.1.4.
+- `helmet` 8.3.0 -> 9.0.0; the response headers are unchanged.
+- `package.json` denies the `@scarf/scarf` install script (usage telemetry pulled in by Swagger UI).
+
+### Security
+
+- `minimatch` override raised to `^11.0.10` (GHSA-3924-r96c-gp9w).
+
+### Validation
+
+- Against the rebuilt Docker image: `full_api_test_runner` 21/21, `invalid_geometry` 5/5, `unsupported_upload` 2/2, `pricing_cycle` 12/12, admin output, queue and rate-limit runners passed; `npm test` 46/46.
+
 ## v3.3.0 (2026-11-27)
 
 ### Added

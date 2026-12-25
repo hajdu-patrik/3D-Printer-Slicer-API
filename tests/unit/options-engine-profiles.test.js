@@ -87,6 +87,15 @@ test('resolvePrusaBedCenter reads bed_shape from FDM_0.2mm.ini', () => {
     assert.equal(resolvePrusaBedCenter(null), null);
 });
 
+test('material overlays are found in any letter case', () => {
+    const overlay = (...args) => path.basename(resolveMaterialOverlayPath(...args));
+    assert.equal(overlay('prusa', 'FDM', 'petg', 0.2), 'FDM_PETG.ini');
+    assert.equal(overlay('prusa', 'FDM', 'Tpu', 0.2, 'MK4'), 'MK4_FDM_TPU.ini');
+    assert.equal(overlay('prusa', 'SLA', 'ABS-LIKE', 0.05), 'SLA_ABS-Like_0.05mm.ini');
+    assert.equal(overlay('prusa', 'SLA', 'flexible', 0.025), 'SLA_Flexible_0.025mm.ini');
+    assert.equal(overlay('orca', 'FDM', 'abs'), 'FDM_ABS.json');
+});
+
 test('resolveMaterialOverlayPath resolves known and rejects unsafe/unknown names', () => {
     const known = resolveMaterialOverlayPath('prusa', 'FDM', 'PLA', 0.2);
     assert.ok(known && known.endsWith('FDM_PLA.ini'));

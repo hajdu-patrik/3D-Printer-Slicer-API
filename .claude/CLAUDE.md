@@ -90,7 +90,7 @@ Admin endpoints (x-api-key required):
 ## Engine Constraints
 Prusa:
 - Supports layer heights: 0.025, 0.05, 0.1, 0.2, 0.3
-- `--center` computed from profile bed_shape (fallback 100,100); material overlays configs/prusa/materials/ merged into the runtime profile (unknown material -> base profile).
+- `--center` computed from profile bed_shape (fallback 100,100); material overlays configs/prusa/materials/ merged into the runtime profile (any letter case, unknown material -> base profile).
 - FDM profiles: 256x256 bed, max_print_height 256 (fallback build volume 256x256x256); SLA: 120x120 bed, max_print_height 150.
 
 Orca:

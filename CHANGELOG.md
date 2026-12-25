@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.4.1 (2026-12-25)
+
+### Fixed
+
+- The material profile is found in any letter case. A request with `material=petg` was accepted and priced as PETG, but sliced with the base profile. It now gives the same result as `PETG`. Print time, material amount and price change for requests that used another letter case; exact names are unaffected.
+- A material that was deleted and added again through the admin API (stored in upper case, for example `ABS-LIKE`) keeps its material profile.
+
+### Validation (v3.4.1)
+
+- Every material on every engine and the MK4 profile, exact and lower-case name: 15/15 pairs give the same time, weight and price. `npm test` 86/86, all integration runners passed.
+
 ## v3.4.0 (2026-12-25)
 
 Security release. **Update every running instance and set a new `ADMIN_API_KEY` afterwards**: earlier versions could be made to run code from an uploaded file, and that code could read the environment of the service.

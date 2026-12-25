@@ -21,7 +21,7 @@ This folder contains runtime configuration files used by slicing and pricing.
   - Includes FDM and SLA presets.
 
 - configs/prusa/materials/FDM_<MAT>.ini and SLA_<MAT>_<layer>mm.ini
-  - Material overlays merged into the Prusa runtime profile (safe-name regex; unknown material uses the base profile).
+  - Material overlays merged into the Prusa runtime profile (safe-name regex, any letter case; unknown material uses the base profile).
   - Values are copied from the official PrusaSlicer 2.8.1 presets: FDM from `[filament:Generic PLA|PETG|ABS|FLEX]` (PrusaResearch.ini, TPU -> Generic FLEX), SLA from `[sla_material:Prusament Resin Tough Prusa Orange|Flex80 Black @<layer> SL1S]` (PrusaResearchSLA.ini). Each file header names its source preset; re-sync them when the bundled PrusaSlicer version changes.
 
 - configs/prusa/MK4_FDM_<layer>mm.ini and configs/prusa/materials/MK4_FDM_<MAT>.ini

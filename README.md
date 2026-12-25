@@ -195,7 +195,7 @@ Uses `prusa-slicer`.
 - Validates final model size against selected printer profile limits (`min`/`max` build volume)
 - You can override profile file with `printerProfile` from `configs/prusa`
   - Original Prusa MK4 (Input Shaper, 0.4 mm): `MK4_FDM_0.1mm.ini`, `MK4_FDM_0.2mm.ini`, `MK4_FDM_0.3mm.ini` (250×210×220 mm). Pick the file that matches `layerHeight`; MK4-specific material overlays `configs/prusa/materials/MK4_FDM_<MAT>.ini` are used automatically.
-- `--center` is derived from the profile `bed_shape`; material overlays from `configs/prusa/materials/` are merged into the runtime profile (unknown material falls back to the base profile)
+- `--center` is derived from the profile `bed_shape`; material overlays from `configs/prusa/materials/` are merged into the runtime profile (matched in any letter case; unknown material falls back to the base profile)
 
 Example:
 

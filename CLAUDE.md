@@ -140,7 +140,7 @@ Prusa:
 - SLA layer heights: 0.025, 0.05
 - FDM layer heights: 0.1, 0.2, 0.3
 - `--center` is computed from the profile bed_shape (fallback 100,100).
-- Material overlays configs/prusa/materials/FDM_<MAT>.ini and SLA_<MAT>_<layer>mm.ini are merged into the runtime profile (safe-name check; unknown material falls back to the base profile).
+- Material overlays configs/prusa/materials/FDM_<MAT>.ini and SLA_<MAT>_<layer>mm.ini are merged into the runtime profile (safe-name check, any letter case; unknown material falls back to the base profile).
 - FDM Prusa profiles use a 256x256 bed with max_print_height 256 (FDM fallback build volume 256x256x256); SLA profiles use 120x120 bed and max_print_height 150.
 
 Orca:

@@ -352,9 +352,19 @@ function resolvePrinterProfilePrefix(baseConfigPath) {
 }
 
 /**
+ * List a directory; a missing one is empty.
+ * @param {string} directory Directory path.
+ * @returns {string[]} File names.
+ */
+function listFileNames(directory) {
+    return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+}
+
+/**
  * Resolve optional material overlay file for engine/technology/material.
  * Printer-specific overlays (`<PRINTER>_<tech>_<material>...`) are preferred when a printer prefix is given.
  * SLA overlays may be layer-specific (`SLA_<material>_<layer>mm.ini`) and are preferred over `SLA_<material>.ini`.
+ * Material names are matched in any letter case, as in the request validation.
  * Unknown or unsafe material names resolve to null (base profile unchanged).
  * @param {'prusa'|'orca'} engine Slicer engine key.
  * @param {'FDM'|'SLA'} technology Active technology.
@@ -377,9 +387,12 @@ function resolveMaterialOverlayPath(engine, technology, material, layerHeight, p
         candidates.push(`${prefix}${technology}_${name}.${extension}`);
     }
 
+    const fileNames = listFileNames(baseDir);
     for (const candidate of candidates) {
-        const candidatePath = path.join(baseDir, candidate);
-        if (path.dirname(candidatePath) === baseDir && fs.existsSync(candidatePath)) return candidatePath;
+        const fileName = fileNames.includes(candidate)
+            ? candidate
+            : fileNames.find((existing) => existing.toLowerCase() === candidate.toLowerCase());
+        if (fileName) return path.join(baseDir, fileName);
     }
     return null;
 }

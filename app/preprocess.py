@@ -45,6 +45,8 @@ class _NoExternalAssets(trimesh.resolvers.Resolver):
 
 
 NO_EXTERNAL_ASSETS = _NoExternalAssets()
+# Units of the 3MF core specification. A missing or unknown unit means millimeter, as in the slicers.
+THREEMF_UNIT_MM = {"micron": 0.001, "centimeter": 10.0, "inch": 25.4, "foot": 304.8, "meter": 1000.0}
 EMPTY_GEOMETRY_MESSAGE = "The uploaded file does not contain mesh geometry."
 
 
@@ -63,13 +65,16 @@ def check_container_size(input_path, max_bytes):
 
 
 def load_mesh(input_path):
-    """Load a mesh file (STL/OBJ/3MF/PLY) into one Trimesh without any repair."""
+    """Load a mesh file (STL/OBJ/3MF/PLY) into one Trimesh in millimeters without any repair."""
     os.stat(input_path)  # a missing file is an internal error, trimesh would report it as a bad mesh
     try:
         mesh = trimesh.load(input_path, resolver=NO_EXTERNAL_ASSETS)
     except Exception as exc:
         raise_if_out_of_memory(exc)
         raise SourceGeometryError(f"Invalid mesh file. {exc}") from exc
+
+    is_3mf = os.path.splitext(input_path)[1].lower() == ".3mf"  # the only mesh format that states its unit
+    unit_mm = THREEMF_UNIT_MM.get(mesh.metadata.get("units"), 1.0) if is_3mf else 1.0
 
     if isinstance(mesh, trimesh.Scene):
         if not mesh.geometry:
@@ -78,6 +83,8 @@ def load_mesh(input_path):
 
     if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0 or len(mesh.vertices) == 0:
         raise EmptyGeometryError(EMPTY_GEOMETRY_MESSAGE)
+    if unit_mm != 1.0:
+        mesh.apply_scale(unit_mm)
     return mesh
 
 

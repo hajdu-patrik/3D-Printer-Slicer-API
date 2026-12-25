@@ -168,7 +168,7 @@ This document describes the application runtime inside app/.
 - app/worker.py: worker entry point (JSON lines), warm imports, address-space limit, maps failures to INVALID_SOURCE_GEOMETRY / MODEL_MEMORY_LIMIT_EXCEEDED / PROCESSING_FAILED. A MemoryError must never be reported as bad geometry or skip a step.
 - app/memory_guard.py: address-space limit and `raise_if_out_of_memory(exc)`, the first call of every broad exception handler in the geometry steps.
 - app/cad2stl.py: CAD-to-STL conversion with an explicit format allowlist (curvature-adaptive meshing sized from bbox diagonal, OCC healing options off).
-- app/preprocess.py: 3MF size check, mesh loading without external assets, orientation, plate placement, transform, metrics. No model healing.
+- app/preprocess.py: 3MF size check, mesh loading without external assets, conversion of the 3MF unit to millimeters, orientation, plate placement, transform, metrics. No model healing.
 - app/orient.py: overhang-aware orientation candidate scoring.
 - app/preview_render.py: isometric PNG renderer (Pillow painter's algorithm, vertex-clustering LOD above 40k faces; preview only, never used for slicing).
 

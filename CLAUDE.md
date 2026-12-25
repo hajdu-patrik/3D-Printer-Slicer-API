@@ -67,6 +67,7 @@ Admin-protected endpoints (x-api-key required):
 
 ## Preprocessing, Stats and Pricing
 - app/worker.py runs the geometry steps (`convertCad`, `preprocess`, `transform`, `preview`) of ONE request in a pre-warmed process and is then discarded (app/services/slice/geometry-worker.js, `PYTHON_WARM_WORKERS`). Protocol: one JSON object per line. Metrics: x, y, z, volume_mm3, surface_area_mm2, is_watertight, triangle_count. The preview (isometric PNG via app/preview_render.py, Pillow, only when `includePreview=true`) renders in parallel with the slicer.
+- 3MF files are converted from their stated unit to millimeters in `load_mesh` (preprocess.py); a missing or unknown unit means millimeter. STL/OBJ/PLY state no unit and are read as millimeters.
 - app/orient.py scores orientation candidates overhang-aware; cad2stl.py uses curvature-adaptive meshing with OCC healing options explicitly off.
 - Request options: `autoOrient` (bool, default true, INVALID_AUTO_ORIENT), `quantity` (int 1..1000, default 1, INVALID_QUANTITY) and `includePreview` (bool, default false, INVALID_INCLUDE_PREVIEW).
 - SLA print time/material come from `.sl1` config.ini (`printTime`, `usedMaterial`), heuristic only as fallback; FDM time prefers seconds-accurate G-code comments over M73; G-code is read head/tail 256 KB only (app/services/slice/gcode-metadata.js, sla-stats.js).

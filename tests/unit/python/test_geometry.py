@@ -1,5 +1,6 @@
 """Unit tests of the Python geometry steps. Run: python -m unittest discover -s tests/unit/python"""
 
+import io
 import json
 import math
 import os
@@ -16,6 +17,7 @@ APP_DIR = Path(os.environ.get("APP_DIR") or Path(__file__).resolve().parents[3] 
 sys.path.insert(0, str(APP_DIR))
 
 import gmsh  # noqa: E402
+import numpy as np  # noqa: E402
 import trimesh  # noqa: E402
 
 import memory_guard  # noqa: E402
@@ -146,6 +148,26 @@ class MeshTests(GeometryTestCase):
         else:
             self.assertNotIn("TOP-SECRET", str(mesh.metadata))
         self.assertEqual(len(load_mesh(self.create_3mf("ok.3mf")).faces), 4)
+
+    def test_3mf_units_are_converted_to_millimeters(self):
+        box = trimesh.creation.box((1, 2, 3))
+        tray = trimesh.Scene([box, box.copy().apply_translation([5, 0, 0])]).export(file_type="3mf")
+        with zipfile.ZipFile(io.BytesIO(tray)) as archive:
+            parts = {name: archive.read(name) for name in archive.namelist()}
+        millimeter = b'unit="millimeter"'
+        self.assertEqual(sum(millimeter in content for content in parts.values()), 1)
+        cases = {b'unit="millimeter"': 1, b"": 1, b'unit="parsec"': 1, b'unit="micron"': 0.001, b'unit="centimeter"': 10,
+                 b'unit="inch"': 25.4, b'unit="foot"': 304.8, b'unit="meter"': 1000}
+        for unit, factor in cases.items():
+            with self.subTest(unit=unit):
+                source = self.path("unit.3MF")
+                with zipfile.ZipFile(source, "w") as archive:
+                    for name, content in parts.items():
+                        archive.writestr(name, content.replace(millimeter, unit))
+                np.testing.assert_allclose(load_mesh(source).extents, np.array([6, 2, 3]) * factor)
+                result = preprocess_model(source, self.path("o.stl"), auto_orient=False)
+                np.testing.assert_allclose([result["x"], result["y"], result["z"]], np.array([6, 2, 3]) * factor, atol=1e-4)
+                self.assertTrue(result["is_watertight"])
 
     def test_3mf_container_size_is_checked_before_parsing(self):
         source = self.create_3mf("part.3mf")

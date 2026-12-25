@@ -40,6 +40,8 @@ Built for zero-downtime rollout, this API now supports two slicer engines throug
 | NURBS / CAD | `.stp`, `.step`, `.igs`, `.iges`, `.ply` |
 | Archive | `.zip` |
 
+The unit stated in a 3MF file (micron, millimeter, centimeter, inch, foot, meter) is respected; without one the file is read as millimeters. STL, OBJ and PLY files state no unit and are always read as millimeters.
+
 ---
 
 ## 🔑 Authentication

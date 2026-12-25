@@ -10,19 +10,19 @@ Security release. **Update every running instance and set a new `ADMIN_API_KEY` 
 
 - CAD uploads are parsed only as the format the file claims to be. The converter environment and the slicer processes no longer receive `ADMIN_API_KEY` or any other service secret.
 - ZIP uploads and 3MF containers are checked before a parser inflates them. The limits hold for the real content, not only for the declared sizes. File names from an archive never reach the file system.
-- Mesh files cannot load external assets. Coordinates that are not finite numbers are rejected.
+- Mesh files cannot load external assets.
 - One uploaded file can no longer exhaust the memory of the host: the container has a memory limit (`CONTAINER_MEMORY_LIMIT`, default `4g`), the geometry process has its own limit, and the kernel stops a slicer before the API.
 - Field names of a multipart body are limited, so a tiny request can no longer block the service.
 - IPv6 clients share one rate limit and queue quota per /64 network.
 - `/ADMIN/...` in any letter case gets the same CORS rule as `/admin/...`.
 - One strict Content-Security-Policy for all routes, Swagger UI included. Client-supplied values are cleaned before they are logged, and malformed uploads answer 400 instead of 500.
 - The container runs with a read-only root file system; the application files belong to root. System packages are updated during the build, `pip` and the unused OrcaSlicer web resources are removed. Known critical findings of the image: 2 -> 0.
-- `ops/monitoring/setup-monitoring.sh` takes the password from a prompt, not from the command line, and has no example password.
+- `ops/monitoring/setup-monitoring.sh` no longer shows the password in the process list and has no example password.
 - `minimatch` override raised to `^11.0.10` (GHSA-3924-r96c-gp9w).
 
 ### Performance
 
-- The geometry steps of a request run in one Python process that is started in advance (`PYTHON_WARM_WORKERS`, default 1) instead of up to four processes. A small model is answered in about a quarter of the earlier time.
+- The geometry steps of a request run in one Python process that is started in advance (`PYTHON_WARM_WORKERS`, default 1) instead of up to four processes. On the test machine a small PrusaSlicer request takes about 0.1 s instead of 0.7 s, with a preview 0.4 s instead of 1.2 s.
 - The preview is rendered while the slicer runs.
 - A request that is in the result cache is answered without waiting in the queue.
 - Slicing results, print times, material amounts and prices are unchanged.

@@ -42,6 +42,11 @@ function isUnsafeZipPath(entryPath) {
  * @returns {Promise<import('yauzl').Entry[]>} File entries (directories excluded).
  */
 async function listCheckedEntries(zipFile) {
+    // Folders do not count as files, but reading millions of them would hold the slice slot.
+    if (zipFile.entryCount > 2 * MAX_ZIP_ENTRIES) {
+        throw new ArchiveError('ZIP contains too many entries.');
+    }
+
     const files = [];
     let totalUncompressed = 0;
 

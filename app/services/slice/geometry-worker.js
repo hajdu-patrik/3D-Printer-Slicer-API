@@ -98,10 +98,11 @@ class GeometryWorker {
         try {
             reply = JSON.parse(line);
         } catch {
-            this.settle(new GeometryStepError('Geometry worker sent an unreadable reply.', { stderr: this.stderrTail }));
-            return;
+            reply = null;
         }
-        if (reply.ok) {
+        if (typeof reply?.ok !== 'boolean') {
+            this.settle(new GeometryStepError('Geometry worker sent an unreadable reply.', { stderr: this.stderrTail }));
+        } else if (reply.ok) {
             this.settle(null, reply.result);
         } else {
             this.settle(new GeometryStepError(reply.error, { code: reply.code, stderr: this.stderrTail }));

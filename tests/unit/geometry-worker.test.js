@@ -51,6 +51,7 @@ test('a crashed worker or an unreadable reply rejects the step', async (t) => {
     const worker = createWorker();
     t.after(() => worker.dispose());
     await assert.rejects(worker.run('garbage', {}), /unreadable reply/);
+    await assert.rejects(worker.run('garbage', { text: 'null' }), /unreadable reply/);
 });
 
 test('an endless reply is cut off instead of being buffered', async () => {

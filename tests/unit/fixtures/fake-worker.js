@@ -12,7 +12,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         return;
     }
     if (op === 'garbage') {
-        console.log('not json');
+        console.log(args.text || 'not json');
         return;
     }
     if (op === 'fail') {

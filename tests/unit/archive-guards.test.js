@@ -52,6 +52,12 @@ test('an over-long entry name does not break extraction', async () => {
     assert.equal(await extractFirstSupportedFromZip(zipPath, []), `${zipPath}_model.stl`);
 });
 
+test('an archive full of folders is rejected without reading it', async () => {
+    const folders = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`d${i}/`, '']));
+    const promise = extractFirstSupportedFromZip(await createZip({ ...folders, 'a.stl': '1' }), []);
+    await rejects(promise, 'INVALID_SOURCE_ARCHIVE', /too many entries/);
+});
+
 test('archives without exactly one model file are rejected', async () => {
     const unpack = async (entries) => extractFirstSupportedFromZip(await createZip(entries), []);
     await rejects(unpack({ 'a.stl': '1', 'b.stl': '2' }), 'INVALID_SOURCE_ARCHIVE', /exactly one/);

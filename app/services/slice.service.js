@@ -31,22 +31,10 @@ const { applyTransformAndValidateModel } = require('./slice/transform');
  * @property {SliceEngine} engine Slicer engine.
  * @property {import('multer').File} file Uploaded file.
  * @property {object} options Validated slice options.
- * @property {import('./slice/engine').SliceProfiles} profiles Selected profile files.
- * @property {string | null} cacheKey Result cache key, null when not cacheable.
+ * @property {import('./slice/engine').SliceProfiles} [profiles] Selected profile files.
+ * @property {string | null} [cacheKey] Result cache key, null when not cacheable.
+ * @property {RequestError} [rejection] Unusable profile selection. An async job reports it through its status.
  */
-
-/**
- * Multipart fields may arrive repeated or nested; options are always single text values.
- * @param {Record<string, unknown> | undefined} body Parsed multipart body.
- * @returns {Record<string, string>} First text value of every field.
- */
-function readTextFields(body) {
-    return Object.fromEntries(
-        Object.entries(body || {})
-            .map(([name, value]) => [name, Array.isArray(value) ? value[0] : value])
-            .filter(([, value]) => typeof value === 'string')
-    );
-}
 
 /**
  * Compute the result cache key of a request.
@@ -81,13 +69,19 @@ async function prepareSliceRequest(req, engine) {
         if (!file) {
             throw new RequestError(400, 'NO_FILE_UPLOADED', 'No file uploaded (use key "choosenFile")');
         }
-        const parsed = parseSliceOptions(readTextFields(req.body), engine.forcedTechnology, engine.key);
+        const parsed = parseSliceOptions(req.body || {}, engine.forcedTechnology, engine.key);
         if (!parsed.isValid) {
             const { success, error, errorCode, ...details } = parsed.response;
             throw new RequestError(400, errorCode, error, details);
         }
 
-        const request = { engine, file, options: parsed.options, profiles: engine.resolveProfiles(parsed.options) };
+        const request = { engine, file, options: parsed.options };
+        try {
+            request.profiles = engine.resolveProfiles(parsed.options);
+        } catch (err) {
+            if (!(err instanceof RequestError)) throw err;
+            return { ...request, rejection: err };
+        }
         return { ...request, cacheKey: await computeCacheKey(request) };
     } catch (err) {
         if (file) cleanupFiles([file.path]);
@@ -240,6 +234,18 @@ async function executeSliceRequest(request) {
  * @returns {Promise<SliceResult>} HTTP-equivalent result; rejects with queue-domain errors.
  */
 async function runSliceRequest(request, queueKey, { onStart } = {}) {
+    if (request.rejection) {
+        const { status, body } = request.rejection;
+        cleanupFiles([request.file.path]);
+        metrics.recordSliceResult({
+            engine: request.engine.key,
+            technology: request.options.technology,
+            outcome: 'error',
+            errorCode: body.errorCode
+        });
+        return { status, body };
+    }
+
     const cached = findCachedResult(request);
     if (cached) return cached;
 

@@ -177,7 +177,7 @@ function sendAllOutputFiles(req, res) {
         `[ADMIN DOWNLOAD] ${BULK_DOWNLOAD_ALL_TOKEN} requested by ${getClientIp(req)} (requestId=${req.requestId}) -> ${files.length} files, ${limits.totalBytes} bytes`
     );
 
-    const archive = new ZipArchive();
+    const archive = new ZipArchive({ zlib: { level: 6 } });
     const handleArchiveFailure = (err) => {
         console.error(`[ADMIN DOWNLOAD ERROR] ${err.message} (requestId=${req.requestId})`);
         if (res.headersSent) {

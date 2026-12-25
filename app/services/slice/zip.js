@@ -1,11 +1,10 @@
 /**
- * Archive guards: bounded inspection and extraction of uploaded ZIP files and ZIP-based models (3MF).
+ * Archive guards: bounded inspection and extraction of uploaded ZIP files.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
-const { Writable } = require('node:stream');
 const yauzl = require('yauzl');
 const { DEFAULTS, MODEL_EXTENSIONS } = require('../../config/constants');
 const { parsePositiveInt } = require('../../utils/env');
@@ -16,18 +15,13 @@ const MAX_ZIP_UNCOMPRESSED_BYTES = parsePositiveInt(
 );
 const MAX_ZIP_ENTRIES = parsePositiveInt(process.env.MAX_ZIP_ENTRIES, DEFAULTS.MAX_ZIP_ENTRIES);
 
-/**
- * Rejected archive. `code` selects the client response.
- */
+/** Rejected archive. The message is for logs only. */
 class ArchiveError extends Error {
-    /**
-     * @param {string} message Reason (logs only).
-     * @param {'INVALID_SOURCE_ARCHIVE'|'INVALID_SOURCE_GEOMETRY'} [code] API error code.
-     */
-    constructor(message, code = 'INVALID_SOURCE_ARCHIVE') {
+    /** @param {string} message Reason. */
+    constructor(message) {
         super(message);
         this.name = 'ArchiveError';
-        this.code = code;
+        this.code = 'INVALID_SOURCE_ARCHIVE';
     }
 }
 
@@ -118,27 +112,8 @@ async function extractFirstSupportedFromZip(zipPath, filesCleanupList) {
     });
 }
 
-/**
- * Verify a ZIP-based model format (3MF) before a parser inflates it into memory.
- * Every entry is inflated and discarded once, because the declared sizes can lie.
- * @param {string} modelPath Model file path.
- * @returns {Promise<void>} Resolves when the archive respects the limits.
- */
-async function assertSafeModelContainer(modelPath) {
-    try {
-        await withArchive(modelPath, async (zipFile, entries) => {
-            for (const entry of entries) {
-                const discard = new Writable({ write: (chunk, encoding, done) => done() });
-                await pipeline(await zipFile.openReadStreamPromise(entry), discard);
-            }
-        });
-    } catch (err) {
-        throw new ArchiveError(`3MF container rejected. ${err.message}`, 'INVALID_SOURCE_GEOMETRY');
-    }
-}
-
 module.exports = {
     ArchiveError,
-    assertSafeModelContainer,
+    MAX_ZIP_UNCOMPRESSED_BYTES,
     extractFirstSupportedFromZip
 };

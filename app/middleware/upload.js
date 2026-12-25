@@ -24,9 +24,9 @@ const parseMultipart = multer({
     dest: HELP_FILES_DIR,
     limits: {
         fileSize: parsePositiveInt(process.env.MAX_UPLOAD_BYTES, DEFAULTS.MAX_UPLOAD_BYTES),
-        files: 1,
         fields: DEFAULTS.MAX_UPLOAD_FIELDS,
         fieldSize: DEFAULTS.MAX_UPLOAD_FIELD_BYTES,
+        // Browsers send an empty part for every unused file input, so files are bounded by the part count.
         parts: DEFAULTS.MAX_UPLOAD_FIELDS + 1
     },
     fileFilter: (req, file, cb) => {

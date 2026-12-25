@@ -9,6 +9,7 @@ const {
     getAllowedMaterialsForTechnology
 } = require('../pricing.service');
 const {
+    toTrimmedPrimitiveString,
     pickFirstNonEmptyValue,
     parseOptionalPositiveField,
     parseOptionalFiniteField,
@@ -19,12 +20,21 @@ const {
 } = require('./value-parsers');
 
 /**
+ * Read a loosely parsed number field: a repeated field counts with its first value, a nested one is no text at all.
+ * @param {unknown} raw Raw field value.
+ * @returns {string} Field text, empty when there is none.
+ */
+function readNumberText(raw) {
+    return toTrimmedPrimitiveString(Array.isArray(raw) ? raw[0] : raw) || '';
+}
+
+/**
  * Parse and validate layer-height numeric value.
  * @param {unknown} layerHeightRaw Raw layer height input.
  * @returns {number | null} Valid positive layer height or null.
  */
 function normalizeLayerHeight(layerHeightRaw) {
-    const parsed = Number.parseFloat(layerHeightRaw || `${DEFAULTS.DEFAULT_LAYER_HEIGHT}`);
+    const parsed = Number.parseFloat(readNumberText(layerHeightRaw || `${DEFAULTS.DEFAULT_LAYER_HEIGHT}`));
     if (!Number.isFinite(parsed) || parsed <= 0) return null;
     return parsed;
 }
@@ -381,7 +391,7 @@ function parseIncludePreview(body) {
 function parseQuantity(body) {
     const raw = pickFirstNonEmptyValue(body, ['quantity']);
     if (raw === undefined) return { isValid: true, value: 1 };
-    const text = String(raw).trim();
+    const text = toTrimmedPrimitiveString(raw);
     const parsed = /^\d+$/.test(text) ? Number.parseInt(text, 10) : Number.NaN;
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
         return {
@@ -406,7 +416,7 @@ function parseQuantity(body) {
 function parseSliceOptions(body, forcedTechnology, engine = 'prusa') {
     const input = body || {};
 
-    const layerHeight = normalizeLayerHeight(input.layerHeight || `${DEFAULTS.DEFAULT_LAYER_HEIGHT}`);
+    const layerHeight = normalizeLayerHeight(input.layerHeight);
     if (!layerHeight) {
         return {
             isValid: false,
@@ -418,7 +428,7 @@ function parseSliceOptions(body, forcedTechnology, engine = 'prusa') {
         };
     }
 
-    let infillRaw = Number.parseInt(input.infill, 10);
+    let infillRaw = Number.parseInt(readNumberText(input.infill), 10);
     if (Number.isNaN(infillRaw)) infillRaw = DEFAULTS.DEFAULT_INFIL_PERCENT;
     infillRaw = Math.max(0, Math.min(100, infillRaw));
     const infillPercentage = `${infillRaw}%`;

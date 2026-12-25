@@ -17,7 +17,7 @@ const { getPricing } = require('./services/pricing.service');
 const { parseCsv } = require('./utils/env');
 const { toLogValue } = require('./utils/logger');
 
-const REQUEST_ID_PATTERN = /^[\w.:-]{1,128}$/;
+const REQUEST_ID_PATTERN = /^[\w.:=/+@-]{1,128}$/;
 
 const SWAGGER_UI_OPTIONS = {
     swaggerOptions: {

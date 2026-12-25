@@ -144,6 +144,30 @@ class MeshTests(GeometryTestCase):
             self.assertNotIn("TOP-SECRET", str(mesh.metadata))
         self.assertEqual(len(load_mesh(self.create_3mf("ok.3mf")).faces), 4)
 
+    def test_3mf_container_size_is_checked_before_parsing(self):
+        source = self.create_3mf("part.3mf")
+        with zipfile.ZipFile(source, "a", zipfile.ZIP_DEFLATED) as archive:
+            for index in range(600):
+                archive.writestr(f"Metadata/{index}.txt", "x")
+        self.assertEqual(preprocess_model(source, self.path("o.stl"), max_container_bytes=5000)["triangle_count"], 4)
+        with zipfile.ZipFile(source, "a", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("Metadata/big.bin", b"0" * 5000)
+        with self.assertRaisesRegex(SourceGeometryError, "allowed uncompressed size"):
+            preprocess_model(source, self.path("o.stl"), max_container_bytes=5000)
+        with self.assertRaises(SourceGeometryError):
+            preprocess_model(self.write("no-zip.3mf", "PK"), self.path("o.stl"), max_container_bytes=5000)
+
+    def test_a_3mf_cannot_inflate_beyond_its_declared_size(self):
+        source = Path(self.path("forged.3mf"))
+        with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("3D/3dmodel.model", b" " * 5_000_000)
+        data = bytearray(source.read_bytes())
+        size_at = data.index(b"PK\x01\x02") + 24
+        data[size_at:size_at + 4] = (10).to_bytes(4, "little")
+        source.write_bytes(data)
+        with self.assertRaises(SourceGeometryError):
+            preprocess_model(str(source), self.path("o.stl"), max_container_bytes=5000)
+
     def test_preview_is_a_png(self):
         width, height = render_preview(trimesh.creation.icosphere(), self.path("p.png"))
         self.assertGreater(min(width, height), 0)
@@ -155,22 +179,27 @@ class WorkerProtocolTests(GeometryTestCase):
         trimesh.creation.box((10, 20, 30)).export(self.path("box.stl"))
         requests = [
             {"op": "preprocess", "args": {"input": self.path("box.stl"), "output": self.path("out.stl"),
-                                          "technology": "FDM", "autoOrient": True, "emptyIsUnknown": True}},
+                                          "technology": "FDM", "autoOrient": True, "emptyIsUnknown": True, "maxContainerBytes": 1000}},
             {"op": "preview", "args": {"input": self.path("out.stl"), "output": self.path("p.png")}},
             {"op": "convertCad", "args": {"input": self.write("a.step", "nonsense"), "output": self.path("c.stl")}},
             {"op": "transform", "args": {"input": self.path("missing.stl"), "output": self.path("t.stl"),
                                          "scale": [1, 1, 1], "rotate": [0, 0, 0]}},
             {"op": "unknown", "args": {}},
+            {"op": "preprocess", "args": {
+                "input": self.write("token.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty "
+                                    + "\x01" * 1_000_000 + " x\nend_header\n0\n"),
+                "output": self.path("t.stl"), "technology": "FDM", "autoOrient": True, "emptyIsUnknown": False, "maxContainerBytes": 1000}},
         ]
         process = subprocess.run(
             [sys.executable, str(APP_DIR / "worker.py")], input="".join(json.dumps(r) + "\n" for r in requests),
             capture_output=True, text=True, timeout=120, check=True)
         replies = [json.loads(line) for line in process.stdout.splitlines()]
-        self.assertEqual([reply["ok"] for reply in replies], [True, True, False, False, False])
+        self.assertEqual([reply["ok"] for reply in replies], [True, True, False, False, False, False])
         self.assertEqual(replies[0]["result"]["triangle_count"], 12)
         self.assertEqual(replies[1]["result"]["format"], "png")
         self.assertEqual([reply["code"] for reply in replies[2:]],
-                         ["INVALID_SOURCE_GEOMETRY", "PROCESSING_FAILED", "PROCESSING_FAILED"])
+                         ["INVALID_SOURCE_GEOMETRY", "PROCESSING_FAILED", "PROCESSING_FAILED", "INVALID_SOURCE_GEOMETRY"])
+        self.assertLess(max(map(len, process.stdout.splitlines())), 20_000)
 
 
 if __name__ == "__main__":

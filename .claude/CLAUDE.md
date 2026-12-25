@@ -80,7 +80,7 @@ Admin endpoints (x-api-key required):
 - Shell commands use execFile with argument arrays (no shell interpolation).
 - Child processes (slicers, Python workers) get an allowlisted environment (app/utils/child-process.js); never pass ADMIN_API_KEY to them.
 - cad2stl.py may only parse an explicit CAD format (`CAD_FORMATS`); never let gmsh guess the format from a file name.
-- Archives (ZIP uploads and 3MF containers) are checked by app/services/slice/zip.js before any parser opens them; extracted files take only a lowercase extension from the archive.
+- ZIP uploads are checked by app/services/slice/zip.js, 3MF containers by check_container_size in preprocess.py, before any parser inflates them; extracted files take only a lowercase extension from the archive.
 - Rate limits, queue caps and logs use the client key from app/utils/client-ip.js (IPv6 grouped by /64).
 - The container runs read-only and non-root with a memory limit; only input/, output/, configs/ and /tmp are writable.
 - Upload accepts only a single file on choosenFile field with extension validation at upload time.

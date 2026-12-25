@@ -7,7 +7,6 @@
 
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { createInterface } = require('node:readline');
 const { APP_ROOT } = require('../../config/paths');
 const { PYTHON_EXECUTABLE } = require('../../config/python');
 const { DEFAULTS } = require('../../config/constants');
@@ -16,6 +15,8 @@ const { parseNonNegativeInt } = require('../../utils/env');
 const { COMMAND_TIMEOUT_MS, DEBUG_COMMAND_LOGS, buildTimeoutMessage } = require('./command');
 
 const WARM_WORKER_COUNT = parseNonNegativeInt(process.env.PYTHON_WARM_WORKERS, DEFAULTS.PYTHON_WARM_WORKERS);
+/** Replies are small metric objects. A worker that sends more is broken or under the control of its model. */
+const MAX_REPLY_CHARS = 64 * 1024;
 const WORKER_COMMAND = Object.freeze([PYTHON_EXECUTABLE, path.join(APP_ROOT, 'worker.py')]);
 
 /**
@@ -43,6 +44,7 @@ class GeometryWorker {
         this.timeoutMs = timeoutMs;
         this.pending = null;
         this.stderrTail = '';
+        this.replyBuffer = '';
         this.alive = true;
 
         const [executable, ...args] = command;
@@ -55,7 +57,7 @@ class GeometryWorker {
         this.child.stderr.setEncoding('utf8').on('data', (chunk) => {
             this.stderrTail = (this.stderrTail + chunk).slice(-DEFAULTS.MAX_LOG_OUTPUT);
         });
-        createInterface({ input: this.child.stdout }).on('line', (line) => this.onReply(line));
+        this.child.stdout.setEncoding('utf8').on('data', (chunk) => this.onOutput(chunk));
     }
 
     /**
@@ -76,6 +78,19 @@ class GeometryWorker {
             this.pending = { op, resolve, reject, timer };
             this.child.stdin.write(`${JSON.stringify({ op, args })}\n`);
         });
+    }
+
+    onOutput(chunk) {
+        if (!this.alive) return;
+        const lines = (this.replyBuffer + chunk).split('\n');
+        this.replyBuffer = lines.pop();
+        for (const line of lines) this.onReply(line);
+
+        if (this.replyBuffer.length > MAX_REPLY_CHARS) {
+            this.replyBuffer = '';
+            this.settle(new GeometryStepError('Geometry worker reply is too long.', { stderr: this.stderrTail }));
+            this.dispose();
+        }
     }
 
     onReply(line) {

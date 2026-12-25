@@ -7,6 +7,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const { op, args } = JSON.parse(line);
     if (op === 'hang') return;
     if (op === 'crash') process.exit(3);
+    if (op === 'flood') {
+        process.stdout.write('x'.repeat(5_000_000));
+        return;
+    }
     if (op === 'garbage') {
         console.log('not json');
         return;

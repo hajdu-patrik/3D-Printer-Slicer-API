@@ -53,6 +53,12 @@ test('a crashed worker or an unreadable reply rejects the step', async (t) => {
     await assert.rejects(worker.run('garbage', {}), /unreadable reply/);
 });
 
+test('an endless reply is cut off instead of being buffered', async () => {
+    const worker = createWorker();
+    await assert.rejects(worker.run('flood', {}), /reply is too long/);
+    assert.equal(worker.alive, false);
+});
+
 test('a worker that cannot start rejects its steps instead of crashing the API', async () => {
     const worker = new GeometryWorker({ command: [path.join(__dirname, 'does-not-exist')], timeoutMs: 5000 });
     await assert.rejects(worker.run('echo', {}), GeometryStepError);

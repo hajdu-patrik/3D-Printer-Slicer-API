@@ -242,6 +242,7 @@ function sanitizeProfileFileName(rawValue, expectedExtension) {
 }
 
 module.exports = {
+    toTrimmedPrimitiveString,
     pickFirstNonEmptyValue,
     parseNumberLike,
     parseOptionalPositiveField,

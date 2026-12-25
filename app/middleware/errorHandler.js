@@ -45,7 +45,7 @@ const KNOWN_ERROR_RULES = Object.freeze([
         errorCode: 'UPLOADED_FILE_TOO_LARGE'
     },
     {
-        match: (err) => err?.code === 'LIMIT_UNEXPECTED_FILE' || err?.code === 'LIMIT_FILE_COUNT',
+        match: (err) => err?.code === 'LIMIT_UNEXPECTED_FILE',
         status: 400,
         message: 'Unexpected file field. Use "choosenFile" for uploads.',
         errorCode: 'UNEXPECTED_FILE_FIELD'

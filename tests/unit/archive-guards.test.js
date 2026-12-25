@@ -11,7 +11,7 @@ const path = require('node:path');
 const { finished } = require('node:stream/promises');
 const { ZipArchive } = require('archiver');
 
-const { ArchiveError, assertSafeModelContainer, extractFirstSupportedFromZip } = require('../../app/services/slice/zip');
+const { ArchiveError, extractFirstSupportedFromZip } = require('../../app/services/slice/zip');
 
 let dir;
 test.beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-')); });
@@ -77,15 +77,4 @@ test('a file that is not a ZIP is rejected as an archive error', async () => {
     const zipPath = path.join(dir, 'broken.zip');
     fs.writeFileSync(zipPath, 'not a zip');
     await rejects(extractFirstSupportedFromZip(zipPath, []), 'INVALID_SOURCE_ARCHIVE', /Unreadable ZIP archive/);
-});
-
-test('3MF containers are checked before a parser inflates them', async () => {
-    await assertSafeModelContainer(await createZip({ '3D/3dmodel.model': '<model/>', '_rels/.rels': '<r/>' }, 'ok.3mf'));
-
-    const bomb = await createZip({ '3D/3dmodel.model': Buffer.alloc(100_001) }, 'bomb.3mf');
-    await rejects(assertSafeModelContainer(bomb), 'INVALID_SOURCE_GEOMETRY', /exceeds allowed limit/);
-
-    const forged = await createZip({ '3D/3dmodel.model': Buffer.alloc(5_000_000) }, 'forged.3mf');
-    forgeDeclaredSize(forged, 10);
-    await rejects(assertSafeModelContainer(forged), 'INVALID_SOURCE_GEOMETRY', /3MF container rejected/);
 });

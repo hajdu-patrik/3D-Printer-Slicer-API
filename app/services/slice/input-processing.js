@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { EXTENSIONS } = require('../../config/constants');
-const { extractFirstSupportedFromZip, assertSafeModelContainer } = require('./zip');
+const { extractFirstSupportedFromZip, MAX_ZIP_UNCOMPRESSED_BYTES } = require('./zip');
 
 /**
  * Attach the height alias used by the stats module.
@@ -33,9 +33,6 @@ async function prepareModel(worker, inputFile, { technology, autoOrient }, files
     }
 
     const extension = path.extname(sourceFile);
-    if (extension === '.3mf') {
-        await assertSafeModelContainer(sourceFile);
-    }
     if (EXTENSIONS.cad.includes(extension)) {
         console.log('[INFO] Converting CAD to STL...');
         const convertedFile = `${sourceFile}.stl`;
@@ -52,7 +49,8 @@ async function prepareModel(worker, inputFile, { technology, autoOrient }, files
         output: processableFile,
         technology,
         autoOrient,
-        emptyIsUnknown: extension === '.stl'
+        emptyIsUnknown: extension === '.stl',
+        maxContainerBytes: MAX_ZIP_UNCOMPRESSED_BYTES
     });
     return { processableFile, modelInfo: toModelInfo(metrics) };
 }

@@ -20,7 +20,7 @@ This document describes the application runtime inside app/.
 
 - app/server.js
   - Process entry point: enforces ADMIN_API_KEY (missing or blank refuses startup), initializes directories, pricing cache, cleanup timer and warm workers.
-  - Graceful shutdown on SIGTERM/SIGINT: running requests finish first.
+  - Graceful shutdown on SIGTERM/SIGINT: running requests and async jobs finish first.
 - app/app.js
   - `createApp()` builds the Express application (importable by tests, no listening socket).
   - One helmet policy for every route including /docs (no inline scripts).
@@ -148,7 +148,7 @@ This document describes the application runtime inside app/.
 - app/services/slice/value-parsers.js
   - Normalizes numeric/boolean/unit inputs and sanitizes profile override filenames.
 - app/services/slice/zip.js
-  - Archive guard checks for ZIP uploads and 3MF containers (entry count, real uncompressed size, path safety, encryption rejection), exact single supported source file requirement for ZIP.
+  - ZIP upload guard checks (entry count, cumulative uncompressed size, path safety, encryption rejection, exact single supported source file) and extraction.
 
 ### Utilities and docs generation
 
@@ -167,7 +167,7 @@ This document describes the application runtime inside app/.
 
 - app/worker.py: worker entry point (JSON lines), warm imports, address-space limit, maps failures to INVALID_SOURCE_GEOMETRY / PROCESSING_FAILED.
 - app/cad2stl.py: CAD-to-STL conversion with an explicit format allowlist (curvature-adaptive meshing sized from bbox diagonal, OCC healing options off).
-- app/preprocess.py: mesh loading without external assets, orientation, plate placement, transform, metrics. No model healing.
+- app/preprocess.py: 3MF size check, mesh loading without external assets, orientation, plate placement, transform, metrics. No model healing.
 - app/orient.py: overhang-aware orientation candidate scoring.
 - app/preview_render.py: isometric PNG renderer (Pillow painter's algorithm, vertex-clustering LOD above 40k faces; preview only, never used for slicing).
 

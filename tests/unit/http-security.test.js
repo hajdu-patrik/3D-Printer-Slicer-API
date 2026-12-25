@@ -92,9 +92,9 @@ test('upload limits answer with stable error codes', async () => {
     const second = await upload(twoFiles);
     assert.deepEqual([second.status, second.body.errorCode], [400, 'UNEXPECTED_FILE_FIELD']);
 
-    const manyFields = await upload(modelForm(Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`f${i}`, 'x']))));
+    const manyFields = await upload(modelForm(Object.fromEntries(Array.from({ length: 110 }, (_, i) => [`f${i}`, 'x']))));
     assert.deepEqual([manyFields.status, manyFields.body.errorCode], [400, 'UPLOAD_ERROR']);
-    const longField = await upload(modelForm({ material: 'x'.repeat(5000) }));
+    const longField = await upload(modelForm({ material: 'x'.repeat(70_000) }));
     assert.deepEqual([longField.status, longField.body.errorCode], [400, 'UPLOAD_ERROR']);
 });
 
@@ -108,17 +108,54 @@ test('a malformed multipart body is a client error', async () => {
     assert.equal((await response.json()).errorCode, 'UPLOAD_ERROR');
 });
 
-test('nested, repeated and unknown option fields cannot break validation', async () => {
-    const nested = await upload(modelForm({ 'layerHeight[a]': '0.2', material: 'no-such-material' }));
-    assert.equal(nested.status, 400);
-    assert.notEqual(nested.body.errorCode, 'QUEUE_INTERNAL_ERROR');
+test('an unused second file input does not break the upload', async () => {
+    for (const position of ['before', 'after']) {
+        const empty = '--abc\r\nContent-Disposition: form-data; name="photo"; filename=""\r\nContent-Type: application/octet-stream\r\n\r\n\r\n';
+        const model = '--abc\r\nContent-Disposition: form-data; name="choosenFile"; filename="a.stl"\r\n\r\nsolid\r\n'
+            + '--abc\r\nContent-Disposition: form-data; name="quantity"\r\n\r\n0\r\n';
+        const response = await request('/prusa/slice', {
+            method: 'POST',
+            headers: { 'content-type': 'multipart/form-data; boundary=abc' },
+            body: `${position === 'before' ? empty + model : model + empty}--abc--\r\n`
+        });
+        assert.equal((await response.json()).errorCode, 'INVALID_QUANTITY', position);
+    }
+});
 
-    const repeated = modelForm({ quantity: '0' });
-    repeated.append('quantity', '5');
-    assert.equal((await upload(repeated)).body.errorCode, 'INVALID_QUANTITY');
+test('repeated and nested option fields are rejected, never silently ignored', async () => {
+    const expected = {
+        material: /^INVALID_MATERIAL/,
+        quantity: /^INVALID_QUANTITY$/,
+        autoOrient: /^INVALID_AUTO_ORIENT$/,
+        includePreview: /^INVALID_INCLUDE_PREVIEW$/,
+        scalePercent: /^INVALID_SIZE_OPTIONS$/,
+        targetSizeX: /^INVALID_SIZE_OPTIONS$/,
+        rotationX: /^INVALID_ROTATION/
+    };
+    for (const [name, errorCode] of Object.entries(expected)) {
+        const repeated = modelForm({ [name]: '1' });
+        repeated.append(name, '1');
+        for (const form of [repeated, modelForm({ [`${name}[x]`]: '1' }), modelForm({ [`${name}[]`]: '1' })]) {
+            const { status, body } = await upload(form);
+            assert.equal(status, 400, name);
+            assert.match(body.errorCode, errorCode, name);
+        }
+    }
+    assert.equal((await upload(modelForm({ 'layerHeight[x]': '0.2' }))).body.errorCode, 'INVALID_LAYER_HEIGHT');
+    assert.equal((await upload(modelForm({ 'infill[x]': '20', quantity: '0' }))).body.errorCode, 'INVALID_QUANTITY');
+    assert.equal((await upload(modelForm({ printerProfile: '../../../etc/passwd' }))).status, 400);
+});
 
-    const profile = await upload(modelForm({ printerProfile: '../../../etc/passwd' }));
-    assert.equal(profile.status, 400);
+test('an unknown profile is reported directly or through the job status', async () => {
+    const form = () => modelForm({ layerHeight: '0.2', material: 'PLA', printerProfile: 'nope.ini' });
+    const direct = await upload(form());
+    assert.deepEqual([direct.status, direct.body.errorCode], [400, 'PROFILE_NOT_FOUND']);
+
+    const submitted = await upload(form(), '/prusa/slice/jobs');
+    assert.equal(submitted.status, 202);
+    const job = await (await request(submitted.body.statusUrl)).json();
+    assert.equal(job.status, 'failed');
+    assert.deepEqual(job.error, { status: 400, body: direct.body });
 });
 
 test('job submission rejects invalid requests synchronously', async () => {

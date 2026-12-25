@@ -18,6 +18,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 INVALID_SOURCE_GEOMETRY = "INVALID_SOURCE_GEOMETRY"
 PROCESSING_FAILED = "PROCESSING_FAILED"
+MAX_ERROR_CHARS = 2000  # parsers quote the offending input, which can be as large as the upload
 
 
 def _physical_memory_bytes():
@@ -52,7 +53,8 @@ def _convert_cad(args):
 def _preprocess(args):
     from preprocess import preprocess_model
     return preprocess_model(
-        args["input"], args["output"], args["technology"], args["autoOrient"], args["emptyIsUnknown"])
+        args["input"], args["output"], args["technology"], args["autoOrient"],
+        empty_is_unknown=args["emptyIsUnknown"], max_container_bytes=args["maxContainerBytes"])
 
 
 def _transform(args):
@@ -75,15 +77,19 @@ OPERATIONS = {
 }
 
 
+def _failure(code, message):
+    return {"ok": False, "code": code, "error": message[:MAX_ERROR_CHARS]}
+
+
 def _handle(request):
     from cad2stl import CadConversionError
     from preprocess import SourceGeometryError
     try:
         return {"ok": True, "result": OPERATIONS[request["op"]](request["args"])}
     except (CadConversionError, SourceGeometryError) as exc:
-        return {"ok": False, "code": INVALID_SOURCE_GEOMETRY, "error": str(exc)}
+        return _failure(INVALID_SOURCE_GEOMETRY, str(exc))
     except Exception as exc:
-        return {"ok": False, "code": PROCESSING_FAILED, "error": f"{request['op']} failed. {type(exc).__name__}: {exc}"}
+        return _failure(PROCESSING_FAILED, f"{request['op']} failed. {type(exc).__name__}: {exc}")
 
 
 def main():

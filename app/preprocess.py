@@ -8,6 +8,7 @@ triangle_count. No model healing or repair is performed.
 import math
 import os
 import shutil
+import zipfile
 
 import numpy as np
 import trimesh
@@ -44,6 +45,20 @@ class _NoExternalAssets(trimesh.resolvers.Resolver):
 
 NO_EXTERNAL_ASSETS = _NoExternalAssets()
 EMPTY_GEOMETRY_MESSAGE = "The uploaded file does not contain mesh geometry."
+
+
+def check_container_size(input_path, max_bytes):
+    """Reject a 3MF (ZIP) that would inflate beyond max_bytes, before trimesh reads it into memory.
+
+    The declared sizes are a safe bound: zipfile never returns more bytes than an entry declares.
+    """
+    try:
+        with zipfile.ZipFile(input_path) as archive:
+            total = sum(entry.file_size for entry in archive.infolist())
+    except (zipfile.BadZipFile, ValueError, NotImplementedError) as exc:
+        raise SourceGeometryError(f"Invalid 3MF container. {exc}") from exc
+    if total > max_bytes:
+        raise SourceGeometryError("The 3MF container exceeds the allowed uncompressed size.")
 
 
 def load_mesh(input_path):
@@ -105,11 +120,15 @@ def _unknown_dimensions():
     }
 
 
-def preprocess_model(input_path, output_path, technology="FDM", auto_orient=True, empty_is_unknown=False):
+def preprocess_model(input_path, output_path, technology="FDM", auto_orient=True, *,
+                     empty_is_unknown=False, max_container_bytes=None):
     """Load, optionally orient, place on plate, export STL and return its metrics.
 
     empty_is_unknown: an empty direct STL upload is a dimension problem, not a converter failure.
+    max_container_bytes: limit for the uncompressed content of a 3MF file.
     """
+    if max_container_bytes and input_path.endswith(".3mf"):
+        check_container_size(input_path, max_container_bytes)
     try:
         mesh = load_mesh(input_path)
     except EmptyGeometryError:

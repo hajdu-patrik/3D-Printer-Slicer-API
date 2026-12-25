@@ -85,7 +85,7 @@ Public endpoints do not require admin key.
 
 ### Bootstrap
 
-- `app/server.js` - process entry point: startup guards, warm-up, cleanup timers and graceful shutdown (running requests finish first).
+- `app/server.js` - process entry point: startup guards, warm-up, cleanup timers and graceful shutdown (running requests and async jobs finish first).
 - `app/app.js` - Express application: helmet/CORS, request-id propagation, docs mounting, routes and global error handling.
 
 ### Configuration
@@ -136,7 +136,7 @@ Public endpoints do not require admin key.
 - `app/services/slice/sla-stats.js` - SL1 `config.ini` print-time/material parsing.
 - `app/services/slice/transform.js` - transform planning/execution and bounds validation.
 - `app/services/slice/value-parsers.js` - safe parsing and profile filename sanitization.
-- `app/services/slice/zip.js` - archive safety inspection (ZIP uploads and 3MF containers) and extraction.
+- `app/services/slice/zip.js` - ZIP upload safety inspection and extraction.
 
 ### Utilities and API docs
 
@@ -635,7 +635,7 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Fail-Fast Security:** Server startup is blocked if `ADMIN_API_KEY` is missing or blank.
 - **Security Logging:** Admin auth failures log client IP with forwarded-header-aware parsing (requires `TRUST_PROXY=true` behind proxy).
 - **Timing-Safe Auth:** Admin API key comparison uses constant-time comparison to prevent timing side-channel attacks.
-- **Upload Validation:** Multer accepts only a single file on the `choosenFile` field with file extension validation at upload time, at most 50 text fields of 4 KB each.
+- **Upload Validation:** Multer accepts only a single file on the `choosenFile` field with file extension validation at upload time, at most 100 text fields of 64 KB each.
 - **Request Rate Limit:** Slicing endpoints are rate-limited per client (default `3` requests / `60s`). A client is an IPv4 address or an IPv6 /64 network.
 - **Admin Rate Limit:** Admin endpoints are IP-rate-limited (default `30` requests / `60s`) to reduce brute-force API-key attempts.
 - **Proxy Trust:** Set `TRUST_PROXY=true` only behind a reverse proxy and configure `TRUST_PROXY_CIDRS` to trusted proxy CIDRs/names; forwarded headers are ignored otherwise.
@@ -646,7 +646,7 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Queue Fairness:** Per-client queue ownership is bounded (`MAX_SLICE_QUEUE_PER_IP`) so one client cannot monopolize all pending capacity.
 - **Queue Safety Limits:** Queue length and wait timeout are bounded (`MAX_SLICE_QUEUE_LENGTH`, `MAX_SLICE_QUEUE_WAIT_MS`).
 - **Upload Body Limit:** Multipart upload size is capped (`MAX_UPLOAD_BYTES`, default `500MB`).
-- **ZIP Safety Limits:** ZIP uploads, 3MF containers and the admin `ALL` bulk export are guarded by max entries (`MAX_ZIP_ENTRIES`, default `500`) and max cumulative size (`MAX_ZIP_UNCOMPRESSED_BYTES`, default `500MB`).
+- **ZIP Safety Limits:** ZIP uploads, 3MF containers and the admin `ALL` bulk export are guarded by max cumulative size (`MAX_ZIP_UNCOMPRESSED_BYTES`, default `500MB`); ZIP uploads and `ALL` also by max entries (`MAX_ZIP_ENTRIES`, default `500`).
 - **ZIP Content Rule:** ZIP uploads must contain exactly one supported source file; unsupported or suspicious ZIP contents are rejected and cleaned up.
 - **Body Parser Limits:** JSON/form payload size is capped (`JSON_BODY_LIMIT`, `FORM_BODY_LIMIT`, default `1mb`).
 - **Slicer Profiles:** Stored in `configs/prusa/*.ini` and `configs/orca/*.json`.

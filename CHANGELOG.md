@@ -47,7 +47,9 @@ Security release. **Update every running instance and set a new `ADMIN_API_KEY` 
 
 ### Validation (v3.4.0)
 
-@@VALIDATION@@
+- `npm test` 85/85, Python unit tests 15/15.
+- Against the rebuilt Docker image with a read-only root file system: `full_api_test_runner` 21/21, the Orca, Prusa FDM and SLA runners 7/7 each, `invalid_geometry` 5/5, `unsupported_upload` 2/2, `pricing_cycle` 12/12, `queue_concurrency` 3/3, admin output and rate-limit runners passed.
+- 44 slicing scenarios on v3.3.0 and v3.4.0, alternating: all 43 output files have the same content, and all sizes, print times and prices are the same. Only the SLA `material_used_ml` varies by about 1 %, on both versions and between two runs of the same version, because PrusaSlicer itself does not repeat it exactly. Total time 71.4 s -> 48.5 s.
 
 ## v3.3.0 (2026-11-27)
 

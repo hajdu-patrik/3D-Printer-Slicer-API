@@ -6,7 +6,11 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
-- The unit stated in a 3MF file is respected. A model saved in inches was sliced and priced 25.4 times too small in every direction. Size, print time and price change only for 3MF files in another unit than millimeter; such a model can now also be rejected with `MODEL_OUT_OF_PRINTER_BOUNDS`. 3MF files in millimeters or without a unit, and all other formats, give the same results as before.
+- The unit stated in a 3MF file is respected. A model saved in inches was sliced and priced 25.4 times too small in every direction. Size, print time and price change only for 3MF files in another unit than millimeter; such a model can now also be rejected with `MODEL_OUT_OF_PRINTER_BOUNDS`. 3MF files in millimeters or without a unit, and all other formats, give the same results as before. Clients that corrected inch files themselves with `scalePercent` must stop doing so; `targetSizeX/Y/Z` are not affected.
+
+### Fixed
+
+- A 3MF file that places no object on the plate answers `INVALID_SOURCE_GEOMETRY` (400) instead of 500.
 
 ## v3.5.0 (2026-12-25)
 

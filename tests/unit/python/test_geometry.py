@@ -4,6 +4,7 @@ import io
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -168,6 +169,15 @@ class MeshTests(GeometryTestCase):
                 result = preprocess_model(source, self.path("o.stl"), auto_orient=False)
                 np.testing.assert_allclose([result["x"], result["y"], result["z"]], np.array([6, 2, 3]) * factor, atol=1e-4)
                 self.assertTrue(result["is_watertight"])
+
+    def test_a_3mf_without_build_items_is_empty_geometry(self):
+        with zipfile.ZipFile(self.create_3mf("part.3mf")) as archive:
+            model = archive.read("3D/3dmodel.model").decode()
+        self.assertIn("<build>", model)
+        with zipfile.ZipFile(self.path("empty.3mf"), "w") as archive:
+            archive.writestr("3D/3dmodel.model", re.sub(r"<build>.*</build>", "<build></build>", model, flags=re.S))
+        with self.assertRaises(SourceGeometryError):
+            load_mesh(self.path("empty.3mf"))
 
     def test_3mf_container_size_is_checked_before_parsing(self):
         source = self.create_3mf("part.3mf")

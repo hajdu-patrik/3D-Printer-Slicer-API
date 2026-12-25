@@ -77,7 +77,7 @@ def load_mesh(input_path):
     unit_mm = THREEMF_UNIT_MM.get(mesh.metadata.get("units"), 1.0) if is_3mf else 1.0
 
     if isinstance(mesh, trimesh.Scene):
-        if not mesh.geometry:
+        if not mesh.geometry or not mesh.graph.nodes_geometry:  # nothing is placed in the scene
             raise EmptyGeometryError(EMPTY_GEOMETRY_MESSAGE)
         mesh = trimesh.util.concatenate(mesh.dump())
 

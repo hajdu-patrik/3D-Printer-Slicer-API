@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.5.0 (2026-12-25)
+
+### Added
+
+- Error code `MODEL_MEMORY_LIMIT_EXCEEDED` (422): processing the model needs more memory than the server has. This used to be a general 500, or `INVALID_SOURCE_GEOMETRY` for some CAD files.
+
+### Fixed
+
+- `MAX_SLICE_QUEUE_WAIT_MS` expires while the request is still waiting. Before, the client got `SLICE_QUEUE_TIMEOUT` only when the slice slot became free.
+- `infill=100` works with PrusaSlicer. Every such request answered 500, because the slicer refuses the `grid` pattern of the profiles at full density; it now gets `rectilinear`.
+- Models at the edge of the build volume that the slicer refuses answer `MODEL_OUT_OF_PRINTER_BOUNDS` (422) instead of 500.
+- A deleted default material no longer comes back at its default price after a restart (`removedMaterials` in `configs/pricing.json`). A stored price wins over the default in any letter case.
+- An unreadable `configs/pricing.json` is no longer overwritten with default prices. It stays in place and is kept as `pricing.json.invalid-<ms>` when a price is changed.
+- A price change that cannot be saved no longer takes effect until the next restart.
+- A preview that failed once is not missing from later answers of the result cache. The cache also distinguishes the file extension.
+- `model_geometry` reports closed bodies made of several material groups (for example OBJ) as watertight.
+- A full disk during ZIP extraction is reported as a server error, not as a bad archive. Very large time settings no longer fire at once.
+- `ops/monitoring/setup-monitoring.sh` starts only the monitoring container, and stops with an error instead of serving the password over plain HTTP when no certificate can be obtained.
+
+### Deployment
+
+- The container user has the fixed ids `999:999`. On a Linux host `input/`, `output/` and `configs/` must belong to it (see README).
+- Behind a reverse proxy on the Docker host `TRUST_PROXY_CIDRS` must include the Docker network (see `.env.example`).
+
+### Validation (v3.5.0)
+
+- 44 old/new comparison cases: all outputs, print times, weights and prices equal to v3.3 (SLA `material_used_ml` varies by about 1 % between runs of PrusaSlicer itself, as before).
+- `npm test` 98/98, Python 19/19, all 10 integration runners passed.
+
 ## v3.4.1 (2026-12-25)
 
 ### Fixed

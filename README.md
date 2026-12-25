@@ -150,6 +150,7 @@ Public endpoints do not require admin key.
 
 - `app/worker.py` - long-running entry point: imports the heavy libraries once, then runs the geometry steps of one request (JSON lines over stdin/stdout).
 - `app/preprocess.py` - mesh loading, orientation, placement, scale/rotation and geometry metrics (no model healing).
+- `app/memory_guard.py` - memory limit of the worker and recognition of out-of-memory failures in native libraries.
 - `app/preview_render.py` - isometric PNG preview renderer (Pillow, painter's algorithm, vertex-clustering LOD for dense meshes; no OpenGL needed).
 - `app/orient.py` - overhang-aware orientation candidate scoring.
 - `app/cad2stl.py` - STEP/IGES to STL with curvature-adaptive meshing (OCC healing options off, only CAD formats are ever parsed).
@@ -648,7 +649,7 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Upload Validation:** Multer accepts only a single file on the `choosenFile` field with file extension validation at upload time, at most 100 text fields of 64 KB each.
 - **Request Rate Limit:** Slicing endpoints are rate-limited per client (default `3` requests / `60s`). A client is an IPv4 address or an IPv6 /64 network.
 - **Admin Rate Limit:** Admin endpoints are IP-rate-limited (default `30` requests / `60s`) to reduce brute-force API-key attempts.
-- **Proxy Trust:** Set `TRUST_PROXY=true` only behind a reverse proxy and configure `TRUST_PROXY_CIDRS` to trusted proxy CIDRs/names; forwarded headers are ignored otherwise.
+- **Proxy Trust:** Set `TRUST_PROXY=true` only behind a reverse proxy and configure `TRUST_PROXY_CIDRS` to trusted proxy CIDRs/names; forwarded headers are ignored otherwise. In Docker a proxy on the host appears as the gateway of the Docker network, so `loopback` alone is not enough: use for example `loopback,172.16.0.0/12`, otherwise all visitors share one rate limit.
 - **Async Jobs:** `JOB_RESULT_TTL_MS` (default 1 h), `JOB_MAX_ENTRIES` (1000), `JOB_POLL_RATE_LIMIT_WINDOW_MS` / `JOB_POLL_RATE_LIMIT_MAX_REQUESTS` (60 per 60 s per IP).
 - **Result Cache:** `SLICE_RESULT_CACHE_TTL_MS` (default 24 h, `0` disables) and `SLICE_RESULT_CACHE_MAX_ENTRIES` (500).
 - **Retention:** `OUTPUT_RETENTION_HOURS` (default 168), `UPLOAD_TEMP_RETENTION_MINUTES` (60) and `OUTPUT_CLEANUP_INTERVAL_MS` (1 h) control periodic cleanup of `output/` and stale upload temp files in `input/`.

@@ -24,7 +24,7 @@ test('cache key ignores quantity but changes with layerHeight and material', () 
     try {
         const profile = path.join(dir, 'p.ini');
         fs.writeFileSync(profile, 'a = 1\n');
-        const base = { fileHash: 'abc', engine: 'prusa', profileFiles: [profile] };
+        const base = { fileHash: 'abc', fileType: '.stl', engine: 'prusa', profileFiles: [profile] };
         const key = (options) => cache.buildCacheKey({ ...base, options });
 
         const k1 = key({ layerHeight: 0.2, material: 'PLA', quantity: 1 });
@@ -33,6 +33,9 @@ test('cache key ignores quantity but changes with layerHeight and material', () 
         assert.equal(key({ material: 'PLA', layerHeight: 0.2 }), k1, 'key order must not matter');
         assert.notEqual(key({ layerHeight: 0.1, material: 'PLA', quantity: 1 }), k1);
         assert.notEqual(key({ layerHeight: 0.2, material: 'PETG', quantity: 1 }), k1);
+
+        const sameBytesAsObj = cache.buildCacheKey({ ...base, fileType: '.obj', options: { layerHeight: 0.2, material: 'PLA' } });
+        assert.notEqual(sameBytesAsObj, k1, 'the extension selects the parser');
 
         assert.equal(cache.buildCacheKey({ ...base, fileHash: null, options: {} }), null);
         assert.equal(cache.buildCacheKey({ ...base, profileFiles: [path.join(dir, 'missing.ini')], options: {} }), null);

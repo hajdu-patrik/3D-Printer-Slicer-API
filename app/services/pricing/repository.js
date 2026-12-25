@@ -36,21 +36,13 @@ class PricingRepository {
     }
 
     /**
-     * Keep a file with invalid content under another name, so custom prices are not lost.
-     * @param {Error & {code?: string}} reason Error of read(); a file system error leaves the file alone.
-     * @returns {boolean} True when the original path is free for a new file.
+     * Keep the stored file under another name, so custom prices are not lost.
+     * @returns {void}
      */
-    setAsideInvalid(reason) {
-        if (reason.code) return false;
+    setAside() {
         const backupPath = `${this.filePath}.invalid-${Date.now()}`;
-        try {
-            fs.renameSync(this.filePath, backupPath);
-            console.error(`[PRICING UPDATE] The invalid pricing file was kept as ${backupPath}.`);
-            return true;
-        } catch (err) {
-            console.error(`[PRICING UPDATE] Could not rename the invalid pricing file: ${err.message}`);
-            return false;
-        }
+        fs.renameSync(this.filePath, backupPath);
+        console.error(`[PRICING UPDATE] The unreadable pricing file was kept as ${backupPath}.`);
     }
 
     /**

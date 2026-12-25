@@ -84,6 +84,10 @@ test('pipeline failures map to stable codes without internal details', () => {
     assert.equal(codeOf({ code: 'INVALID_SOURCE_ARCHIVE' }).errorCode, 'INVALID_SOURCE_ARCHIVE');
     assert.equal(codeOf({ stderr: 'Process not compatible with printer.' }).errorCode, 'ORCA_PROFILE_INCOMPATIBLE');
     assert.equal(codeOf({ stderr: 'Unknown file format. Input file must have ...' }).errorCode, 'UNSUPPORTED_FILE_FORMAT');
+    for (const stderr of [
+        'Nothing to be sliced, Either the print is empty or no object is fully inside the print volume before apply.',
+        'While the object itself fits the build volume, its last layer exceeds the maximum build volume height.'
+    ]) assert.equal(codeOf({ stderr }).errorCode, 'MODEL_OUT_OF_PRINTER_BOUNDS');
     const outOfMemory = [
         { code: 'MODEL_MEMORY_LIMIT_EXCEEDED' }, { signal: 'SIGKILL', killed: false }, { stderr: "what():  std::bad_alloc" },
         { code: 'INVALID_SOURCE_GEOMETRY', stderr: 'std::bad_alloc' }

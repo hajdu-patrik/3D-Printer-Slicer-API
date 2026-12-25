@@ -44,15 +44,26 @@ test('a stored price wins over the default in any letter case, missing defaults 
     assert.ok(pricing.findMaterialKey('FDM', 'PETG'));
 });
 
-test('an invalid pricing file is kept under another name', () => {
-    const broken = '{"FDM":{"PLA":1234},}';
-    fs.writeFileSync(file, broken);
-    pricing.loadPricingFromDisk();
-    const backup = fs.readdirSync(dir).find((name) => name.startsWith('pricing.json.invalid-'));
-    assert.equal(fs.readFileSync(path.join(dir, backup), 'utf8'), broken);
-    assert.equal(pricing.getRate('FDM', 'PLA'), 800);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).FDM.PLA, 800);
-});
+for (const [name, content] of [['invalid', '{"FDM":{"PLA":1234},}'], ['incomplete', '']]) {
+    test(`an ${name} pricing file stays in place until a price changes, then under another name`, () => {
+        fs.writeFileSync(file, content);
+        pricing.loadPricingFromDisk();
+        assert.equal(pricing.getRate('FDM', 'PLA'), 800);
+        assert.equal(fs.readFileSync(file, 'utf8'), content);
+
+        pricing.updateMaterialPrice('FDM', 'PLA', 850);
+        assert.equal(pricing.savePricingToDisk(), true);
+        const backups = fs.readdirSync(dir).filter((entry) => entry.startsWith('pricing.json.invalid-'));
+        assert.equal(backups.length, 1);
+        assert.equal(fs.readFileSync(path.join(dir, backups[0]), 'utf8'), content);
+
+        pricing.updateMaterialPrice('FDM', 'PLA', 900);
+        assert.equal(pricing.savePricingToDisk(), true);
+        assert.equal(fs.readdirSync(dir).length, 2, 'only the unreadable file is kept');
+        pricing.loadPricingFromDisk();
+        assert.equal(pricing.getRate('FDM', 'PLA'), 900);
+    });
+}
 
 test('a change that cannot be saved does not take effect', () => {
     pricing.removeMaterial('SLA', 'Flexible');

@@ -457,9 +457,7 @@ Set the flat per-order setup fee for `FDM` or `SLA`.
 
 ### `DELETE /pricing/:technology/:material` (admin)
 
-The material stays deleted after a restart, default materials included (`removedMaterials` in `configs/pricing.json`), until it is created again.
-
-Delete existing material from selected technology.
+Delete existing material from selected technology. It stays deleted after a restart, default materials included (`removedMaterials` in `configs/pricing.json`), until it is created again.
 
 ---
 
@@ -530,7 +528,7 @@ Common slicing error responses:
 - `INVALID_SOURCE_ARCHIVE` → uploaded ZIP is invalid or does not contain a supported file.
 - `INVALID_SOURCE_GEOMETRY` → uploaded source geometry is invalid/non-printable and auto-repair is disabled.
 - `FILE_PROCESSING_TIMEOUT` (HTTP `422`) → processing exceeded 10 minutes for the uploaded file.
-- `MODEL_MEMORY_LIMIT_EXCEEDED` (HTTP `422`) → the model needs more memory than the server has (`CONTAINER_MEMORY_LIMIT`).
+- `MODEL_MEMORY_LIMIT_EXCEEDED` (HTTP `422`) → the model needs more memory than the server has. Raise `CONTAINER_MEMORY_LIMIT` if meshes with millions of triangles must be accepted.
 
 ---
 

@@ -66,9 +66,9 @@ Admin endpoints (x-api-key required):
 - Optional pricing.json sections `materialCost` (`FDM`: HUF/g, `SLA`: HUF/ml per material) and `setupFee` (`FDM`/`SLA` flat HUF per order); files without them stay valid (cost 0).
 - Admin pricing API accepts optional `materialCostPerUnit` on POST /pricing/FDM|SLA and PATCH /pricing/:technology/:material (`price` is optional on PATCH when `materialCostPerUnit` is given); PUT /pricing/:technology/setup-fee takes `{setupFee}`.
 - GET /pricing returns the hourly maps plus `materialCost` and `setupFee`.
-- A deleted default material is listed in `removedMaterials` of pricing.json, so a restart does not bring it back; GET /pricing never shows that key. An invalid pricing.json is renamed to `pricing.json.invalid-<ms>` before the defaults are written, and a change that cannot be saved is undone in memory.
+- A deleted default material is listed in `removedMaterials` of pricing.json, so a restart does not bring it back; GET /pricing never shows that key. An unreadable pricing.json is left in place (default prices apply until it is corrected); the first price change renames it to `pricing.json.invalid-<ms>`, and a change that cannot be saved is undone in memory.
 - Slice responses add `quantity`, `price_breakdown`, `cache_hit`, `model_geometry`, optional `preview` and stats fields `print_time_source` (`slicer`|`estimate`), `material_used_g`, `material_used_ml`.
-- Result cache key: SHA-256 of file + options except `quantity` + profile/material file mtime/size; `SLICE_RESULT_CACHE_TTL_MS=0` disables it.
+- Result cache key: SHA-256 of file + file extension + options except `quantity` + profile/material file mtime/size; `SLICE_RESULT_CACHE_TTL_MS=0` disables it.
 - Output retention sweep and admin GET /metrics (Prometheus text) are active.
 
 ## Security

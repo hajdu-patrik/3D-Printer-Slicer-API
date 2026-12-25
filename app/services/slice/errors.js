@@ -94,6 +94,16 @@ const FAILURE_RULES = Object.freeze([
         toError: createUnsupportedFormatError
     },
     {
+        // The slicers keep a margin the plain bounds check does not know about.
+        matches: (err, output) => output.includes('no object is fully inside the print volume')
+            || output.includes('exceeds the maximum build volume height'),
+        toError: () => new RequestError(
+            422,
+            'MODEL_OUT_OF_PRINTER_BOUNDS',
+            'The model does not fit into the printable area of the selected printer. The slicer keeps a small margin at the edges of the build volume. Please reduce the size or choose another printer profile.'
+        )
+    },
+    {
         matches: (err, output) => output.includes('process not compatible with printer'),
         toError: () => new RequestError(
             422,

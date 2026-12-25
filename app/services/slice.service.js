@@ -46,6 +46,7 @@ async function computeCacheKey({ engine, file, options, profiles }) {
     try {
         return buildCacheKey({
             fileHash: await hashFile(file.path),
+            fileType: path.extname(file.originalname).toLowerCase(), // decides the parser
             engine: engine.key,
             options,
             profileFiles: [profiles.baseConfigFile, profiles.machineConfigFile, profiles.materialConfigFile]

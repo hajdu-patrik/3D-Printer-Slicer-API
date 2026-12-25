@@ -13,7 +13,7 @@ This folder contains runtime configuration files used by slicing and pricing.
   - Optional `materialCost` (`FDM`: HUF/g, `SLA`: HUF/ml per material) and `setupFee` (`FDM`/`SLA`: flat HUF per order) sections.
   - Read and written by app/services/pricing.service.js.
   - `removedMaterials` (written by the service) lists deleted default materials, so a restart does not bring them back.
-  - Invalid content is kept as `pricing.json.invalid-<ms>` before the defaults are written.
+  - An unreadable file stays in place while default prices apply; the first price change keeps it as `pricing.json.invalid-<ms>`.
 
 - configs/pricing.example.json
   - Template used to initialize pricing.json when missing.

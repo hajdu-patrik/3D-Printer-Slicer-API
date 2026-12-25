@@ -93,22 +93,22 @@ def _metric(value):
     return round(value, 4) if math.isfinite(value) else 0.0
 
 
-def _with_shared_vertices(mesh):
+def _with_shared_vertices(mesh, source_path):
     """View of the mesh for the watertight check only; the exported model is never touched.
 
     Parts of one body (for example OBJ material groups) are loaded with their own copies of the common vertices.
     """
-    if mesh.is_watertight:
+    if mesh.is_watertight or source_path.lower().endswith(".stl"):  # the STL loader has merged them already
         return mesh
     merged = mesh.copy()
     merged.merge_vertices(merge_tex=True, merge_norm=True)
     return merged
 
 
-def build_result(mesh, **extra):
+def build_result(mesh, source_path, **extra):
     """Collect dimensions (from trimesh bounds) and geometry stats."""
     x, y, z = mesh.extents
-    solid = _with_shared_vertices(mesh)
+    solid = _with_shared_vertices(mesh, source_path)
     watertight = bool(solid.is_watertight)
     result = {
         "x": _metric(x),
@@ -164,7 +164,7 @@ def preprocess_model(input_path, output_path, technology="FDM", auto_orient=True
             print(f"[PYTHON PREPROCESS] Warning: orientation skipped ({exc}).")
     place_on_build_plate(mesh)
     mesh.export(output_path)
-    return build_result(mesh, **extra)
+    return build_result(mesh, input_path, **extra)
 
 
 def transform_model(input_path, output_path, scale, rotate_deg):
@@ -181,4 +181,4 @@ def transform_model(input_path, output_path, scale, rotate_deg):
             mesh.apply_transform(trimesh.transformations.rotation_matrix(math.radians(angle), axis))
     place_on_build_plate(mesh)
     mesh.export(output_path)
-    return build_result(mesh)
+    return build_result(mesh, input_path)

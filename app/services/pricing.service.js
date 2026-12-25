@@ -11,6 +11,8 @@ const pricingRepository = new PricingRepository({ filePath: PRICING_FILE });
 const pricingCatalog = new PricingCatalog(DEFAULT_PRICING);
 /** Last loaded or saved state; a change that cannot be saved falls back to it. */
 let persistedPricing = pricingCatalog.toStored();
+/** The stored file could not be read, so it may hold prices that are not in memory. */
+let storedFileUnreadable = false;
 
 /**
  * Persist current in-memory pricing to disk. When that fails the unsaved change is undone.
@@ -19,6 +21,8 @@ let persistedPricing = pricingCatalog.toStored();
 function savePricingToDisk() {
     try {
         const stored = pricingCatalog.toStored();
+        if (storedFileUnreadable) pricingRepository.setAside();
+        storedFileUnreadable = false;
         pricingRepository.write(stored);
         persistedPricing = stored;
         return true;
@@ -31,25 +35,24 @@ function savePricingToDisk() {
 
 /**
  * Load pricing configuration from disk and merge it with defaults.
- * A missing file is created from the defaults; an invalid one is kept under another name first.
+ * A missing file is created from the defaults. An unreadable one stays in place, so it can be corrected;
+ * the first price change keeps it under another name.
  * @returns {void}
  */
 function loadPricingFromDisk() {
-    if (pricingRepository.exists()) {
+    pricingCatalog.resetToDefault();
+    const fileExists = pricingRepository.exists();
+    storedFileUnreadable = false;
+    if (fileExists) {
         try {
             pricingCatalog.setPricing(pricingRepository.read());
-            persistedPricing = pricingCatalog.toStored();
-            return;
         } catch (err) {
-            console.error(`[PRICING UPDATE] Pricing file is unreadable, using defaults. Reason: ${err.message}`);
-            pricingCatalog.resetToDefault();
-            persistedPricing = pricingCatalog.toStored();
-            if (!pricingRepository.setAsideInvalid(err)) return;
+            storedFileUnreadable = true;
+            console.error(`[PRICING UPDATE] ${PRICING_FILE} is unreadable, DEFAULT PRICES are used. Correct the file and restart. Reason: ${err.message}`);
         }
     }
-
-    pricingCatalog.resetToDefault();
-    if (savePricingToDisk()) {
+    persistedPricing = pricingCatalog.toStored();
+    if (!fileExists && savePricingToDisk()) {
         console.log(`[PRICING UPDATE] Default pricing created at ${PRICING_FILE}.`);
     }
 }

@@ -85,17 +85,17 @@ function describeProfileFiles(filePaths) {
 
 /**
  * Build a cache key; returns null when a key cannot be built safely.
- * @param {{fileHash: string | null, engine: string, options: Record<string, unknown>, profileFiles: Array<string | null | undefined>}} input Key inputs.
+ * @param {{fileHash: string | null, fileType: string, engine: string, options: Record<string, unknown>, profileFiles: Array<string | null | undefined>}} input Key inputs.
  * @returns {string | null} Hex SHA-256 cache key.
  */
-function buildCacheKey({ fileHash, engine, options, profileFiles }) {
+function buildCacheKey({ fileHash, fileType, engine, options, profileFiles }) {
     if (!fileHash) return null;
     const described = describeProfileFiles(profileFiles);
     if (described.some((entry) => entry === null)) return null;
 
     return crypto
         .createHash('sha256')
-        .update(stableStringify({ fileHash, engine, options: omitPricingOnlyFields(options), profiles: described }))
+        .update(stableStringify({ fileHash, fileType, engine, options: omitPricingOnlyFields(options), profiles: described }))
         .digest('hex');
 }
 

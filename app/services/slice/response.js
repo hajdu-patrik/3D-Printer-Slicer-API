@@ -49,6 +49,7 @@ const MATERIAL_USAGE = Object.freeze({
  * with upward rounding of the total to nearest 10 HUF.
  * perPiece = max(hours, 0.25) * hourlyRate + materialAmount * materialCostPerUnit
  * total = ceil((setupFee + quantity * perPiece) / 10) * 10
+ * Floating point noise is removed first, so an exact 800 HUF is not billed as 810.
  * @param {{hourlyRate: number, materialCostPerUnit: number, setupFee: number, quantity: number, materialUnit: 'g'|'ml', stats: Record<string, number>}} input Pricing input.
  * @returns {Record<string, number|string>} Price breakdown including total_huf.
  */
@@ -61,7 +62,7 @@ function calculateQuarterHourMinimumPrice(input) {
     const timeCost = calcHours * hourlyRate;
     const materialCost = usage * materialCostPerUnit;
     const perPiece = timeCost + materialCost;
-    const total = Math.ceil((setupFee + quantity * perPiece) / 10) * 10;
+    const total = Math.ceil(roundTo(setupFee + quantity * perPiece, 6) / 10) * 10;
 
     return {
         time_cost_huf: roundToTwo(timeCost),

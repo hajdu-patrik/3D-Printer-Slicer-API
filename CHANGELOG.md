@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.6.1 (2026-12-25)
+
+### Fixed
+
+- A price that is exactly a multiple of 10 HUF is no longer raised by 10 HUF. Floating point noise pushed such amounts over the limit before rounding up (990 s at 800 HUF/h, 7 pieces and a setup fee of 500 HUF cost 2050 instead of 2040 HUF). All other prices are unchanged.
+
 ## v3.6.0 (2026-12-25)
 
 ### Changed

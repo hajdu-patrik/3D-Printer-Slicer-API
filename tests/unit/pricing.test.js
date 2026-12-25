@@ -46,6 +46,40 @@ test('material cost, setup fee and quantity formula', () => {
     assert.equal(result.breakdown.material_cost_per_unit, 10);
 });
 
+test('totals that are exact multiples of 10 HUF are not raised by floating point noise', () => {
+    // Exact price in integers: rate and seconds are whole, material amount and unit cost have 2 decimals.
+    const exactTotal = ({ seconds, rate, centigrams, unitCostCents, setupFee, quantity }) => {
+        const scale = 36_000_000n;
+        const perPiece = BigInt(Math.max(seconds, 900)) * BigInt(rate) * 10_000n + BigInt(centigrams) * BigInt(unitCostCents) * 3600n;
+        const amount = BigInt(setupFee) * scale + BigInt(quantity) * perPiece;
+        const step = 10n * scale;
+        return Number(((amount + step - 1n) / step) * 10n);
+    };
+    const unitCostCents = 1235;
+    const setupFee = 500;
+    pricing.setMaterialCost('FDM', 'PLA', unitCostCents / 100);
+    pricing.setSetupFee('FDM', setupFee);
+    const rate = pricing.getRate('FDM', 'PLA');
+
+    const wrong = [];
+    for (let seconds = 60; seconds <= 90_000; seconds += 15) {
+        for (const centigrams of [0, 200, 1240]) {
+            for (const quantity of [1, 3, 7]) {
+                const expected = exactTotal({ seconds, rate, centigrams, unitCostCents, setupFee, quantity });
+                const { totalPrice } = calculateSlicePricing('FDM', 'PLA', { print_time_seconds: seconds, material_used_g: centigrams / 100 }, quantity);
+                if (totalPrice !== expected) wrong.push({ seconds, centigrams, quantity, totalPrice, expected });
+            }
+        }
+    }
+    assert.deepEqual(wrong.slice(0, 3), [], `${wrong.length} wrong totals`);
+});
+
+test('an amount really above a multiple of 10 HUF is still rounded up', () => {
+    // 3601 s * 800 HUF/h = 800.22 HUF
+    assert.equal(calculateSlicePricing('FDM', 'PLA', { print_time_seconds: 3601 }).totalPrice, 810);
+    assert.equal(calculateSlicePricing('FDM', 'PLA', { print_time_seconds: 3600 }).totalPrice, 800);
+});
+
 test('SLA pricing uses millilitres', () => {
     pricing.setMaterialCost('SLA', 'Standard', 5);
     const result = calculateSlicePricing('SLA', 'Standard', { print_time_seconds: 3600, material_used_ml: 10, material_used_g: 999 });

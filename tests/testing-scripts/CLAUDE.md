@@ -1,6 +1,6 @@
 # Testing Scripts - Local Claude Guide
 
-Last synchronized: 2026-11-27
+Last synchronized: 2026-12-25
 
 ## Scope
 
@@ -8,7 +8,7 @@ This folder contains API-level Python integration and workflow tests.
 
 ## Fast Pre-Check
 
-Before running Python runners, run the Node unit suite from the repository root: `npm test` (`node --test` on tests/unit/*.test.js). It needs no running API.
+Before running Python runners, run the Node unit suite from the repository root: `npm test` (`node --test` on tests/unit/*.test.js). It needs no running API. Python geometry steps: `python -m unittest discover -s tests/unit/python` (or inside the image, see tests/README.md).
 
 ## Main Runner Groups
 
@@ -39,11 +39,12 @@ Located in tests/testing-scripts/common/:
 - env_utils.py
 - http_utils.py
 - slice_matrix_runner.py
+- slice_scenarios.py (the matrix scenarios shared by the full suite and the focused slicing runners)
 
 ## Reporting Contract
 
 All test outputs must be written to tests/testing-scripts/results/.
-After execution, always read the generated markdown report file.
+After execution, always read the generated markdown report file. Every runner exits non-zero when a case fails.
 
 ## Execution Policy
 

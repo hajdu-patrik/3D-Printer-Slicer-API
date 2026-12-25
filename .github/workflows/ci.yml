@@ -47,6 +47,6 @@ jobs:
       - name: Run Python unit tests
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgomp1
+          sudo apt-get install --yes --no-install-recommends libgl1 libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgomp1
           python -m pip install --requirement requirements.txt
           python -m unittest discover --start-directory tests/unit/python

@@ -1,6 +1,6 @@
 # 3D Printer Slicer API - Claude Instructions
 
-Last synchronized: 2026-11-27
+Last synchronized: 2026-12-25
 
 ## Architecture Notice
 Claude is the primary agentic tool for this repository. Guidance lives in Markdown guides only;
@@ -58,7 +58,7 @@ Admin endpoints (x-api-key required):
 - Keep queue and rate-limiting active for slicing.
 
 ## Preprocessing, Stats and Pricing
-- app/preprocess.py (modes `preprocess`, `transform`, `preview`) emits `@@RESULT@@{json}` geometry metrics; at most 2 Python spawns per request; `prusa-slicer --info` no longer used for dimensions.
+- app/worker.py runs the geometry steps (`convertCad`, `preprocess`, `transform`, `preview`) of one request in a pre-warmed, single-use process (`PYTHON_WARM_WORKERS`); the preview renders in parallel with the slicer.
 - orient.py is overhang-aware; cad2stl.py uses curvature-adaptive meshing with OCC healing off (no-healing policy unchanged).
 - Request options: `autoOrient` (default true, INVALID_AUTO_ORIENT), `quantity` (1..1000, default 1, INVALID_QUANTITY), `includePreview` (default false, INVALID_INCLUDE_PREVIEW; isometric PNG via app/preview_render.py).
 - SLA time/material from `.sl1` config.ini (`printTime`, `usedMaterial`), heuristic fallback only; FDM prefers seconds-accurate comments over M73; G-code read head/tail 256 KB only.
@@ -78,6 +78,11 @@ Admin endpoints (x-api-key required):
 - X-Forwarded-For is only trusted when TRUST_PROXY=true and TRUST_PROXY_CIDRS is configured.
 - Browser-origin requests to /admin/* are restricted by ADMIN_CORS_ALLOWED_ORIGINS.
 - Shell commands use execFile with argument arrays (no shell interpolation).
+- Child processes (slicers, Python workers) get an allowlisted environment (app/utils/child-process.js); never pass ADMIN_API_KEY to them.
+- cad2stl.py may only parse an explicit CAD format (`CAD_FORMATS`); never let gmsh guess the format from a file name.
+- Archives (ZIP uploads and 3MF containers) are checked by app/services/slice/zip.js before any parser opens them; extracted files take only a lowercase extension from the archive.
+- Rate limits, queue caps and logs use the client key from app/utils/client-ip.js (IPv6 grouped by /64).
+- The container runs read-only and non-root with a memory limit; only input/, output/, configs/ and /tmp are writable.
 - Upload accepts only a single file on choosenFile field with extension validation at upload time.
 - /admin/download/:fileName enforces extension checks, path containment checks, non-symlink target checks, and realpath containment checks.
 - /admin/download/ALL returns a ZIP stream of all valid output files while preserving the same containment/symlink safety checks plus MAX_ZIP_ENTRIES and MAX_ZIP_UNCOMPRESSED_BYTES limits.
@@ -143,6 +148,8 @@ Queue and rate behavior:
 - MAX_ZIP_ENTRIES
 - MAX_ZIP_UNCOMPRESSED_BYTES
 - SLICE_COMMAND_TIMEOUT_MS
+- PYTHON_WARM_WORKERS
+- CONTAINER_MEMORY_LIMIT (docker compose only)
 - DEBUG_COMMAND_LOGS
 - PYTHON_EXECUTABLE
 - VIRTUAL_ENV
@@ -175,7 +182,7 @@ Queue and rate behavior:
 - `.env` holds runtime secrets and stays untracked; `.env.example` documents the keys.
 
 ## Testing Rule
-Fast pre-check: `npm test` (Node `node --test`, tests/unit/*.test.js; also run in CI). Repeated identical slice requests return `cache_hit: true` unless SLICE_RESULT_CACHE_TTL_MS=0.
+Fast pre-check: `npm test` (Node `node --test`, tests/unit/*.test.js; also run in CI) and `python -m unittest discover -s tests/unit/python` for the geometry steps. Repeated identical slice requests return `cache_hit: true` unless SLICE_RESULT_CACHE_TTL_MS=0.
 
 After running any Python test runner in tests/testing-scripts/, always read matching markdown report in tests/testing-scripts/results/.
 
@@ -205,5 +212,5 @@ Public docs:
 - tests/README.md
 
 ## CI/CD
-- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets.
+- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax and runs the Node and Python unit suites on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets.
 - Keep the workflow deterministic and minimal.

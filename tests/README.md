@@ -4,7 +4,7 @@ This folder contains integration test assets and test runners for the 3D Printer
 
 ## Structure
 
-- `unit/`: Node unit tests (`*.test.js`, run with `npm test`).
+- `unit/`: Node unit tests (`*.test.js`, run with `npm test`) and Python unit tests (`python/`).
 - `testing-files/`: Sample input files used by the runners.
 - `testing-scripts/`: Python test runners and shared test utilities.
 
@@ -23,6 +23,16 @@ npm test
 ```
 
 Runs `node --test` on `tests/unit/*.test.js`. No API runtime is needed; CI runs it after the syntax checks.
+
+```bash
+python -m unittest discover -s tests/unit/python
+```
+
+Tests the geometry steps (CAD conversion, mesh loading, transform, preview, worker protocol). It needs the packages of `requirements.txt`; without them, run it inside the image:
+
+```bash
+docker run --rm -e APP_DIR=/app -v "$PWD/tests/unit/python:/tests:ro" 3d-psa:latest python3 -m unittest discover -s /tests
+```
 
 ## Prerequisites
 
@@ -155,5 +165,5 @@ What it does:
 
 ## Reports
 
-- All runners write markdown reports to `tests/testing-scripts/results/`.
+- All runners write markdown reports to `tests/testing-scripts/results/` and exit non-zero when a case fails.
 - Always read the generated report after each run.

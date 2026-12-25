@@ -1,6 +1,6 @@
 # 3D Printer Slicer API - Claude Operating Guide
 
-Last synchronized: 2026-11-27
+Last synchronized: 2026-12-25
 
 ## Architecture Notice
 Claude is the primary agentic tool for this repository. Guidance lives in Markdown guides only;
@@ -33,11 +33,11 @@ Do not introduce app/input, app/output, or app/configs.
 2. Validate extension and request options.
 3. Apply rate limit, run the queue pre-check (SLICE_QUEUE_FULL / SLICE_QUEUE_CLIENT_LIMIT before the upload body is accepted), then enqueue in FIFO queue.
 4. Convert source to STL when needed (STEP/IGES via cad2stl.py first).
-5. Preprocess via app/preprocess.py (single Python call: STL normalization, optional orientation when `autoOrient` is true, geometry metrics).
-6. Apply transform/scale/rotation (preprocess.py `transform` mode) and bounds validation.
+5. Preprocess via app/preprocess.py (STL normalization, optional orientation when `autoOrient` is true, geometry metrics).
+6. Apply transform/scale/rotation (transform_model in preprocess.py) and bounds validation. Steps 4-6 and the preview run in one pre-warmed Python worker process (app/worker.py) per request.
 7. Slice with selected engine/profile (material overlay merged into the runtime profile).
 8. Parse generated output stats (G-code head/tail metadata, SL1 config.ini).
-9. Return stats, `price_breakdown` and calculated price; identical requests may be served from the result cache (`cache_hit`).
+9. Return stats, `price_breakdown` and calculated price; identical requests may be served from the result cache (`cache_hit`), which is looked up before the queue and again when the job starts.
 
 Async variant: POST /prusa/slice/jobs and /orca/slice/jobs return 202 `{success, jobId, status:'queued', statusUrl}`; GET /slice/jobs/:jobId reports `queued|processing|done{result}|failed{error:{status, body}}`.
 
@@ -66,7 +66,7 @@ Admin-protected endpoints (x-api-key required):
 - GET /admin/download/:fileName
 
 ## Preprocessing, Stats and Pricing
-- app/preprocess.py has modes `preprocess`, `transform` and `preview` (isometric PNG via app/preview_render.py, Pillow, only when `includePreview=true`) and prints a `@@RESULT@@{json}` line (x, y, z, volume_mm3, surface_area_mm2, is_watertight, triangle_count); at most 2 Python spawns per request; `prusa-slicer --info` is no longer used for dimensions.
+- app/worker.py runs the geometry steps (`convertCad`, `preprocess`, `transform`, `preview`) of ONE request in a pre-warmed process and is then discarded (app/services/slice/geometry-worker.js, `PYTHON_WARM_WORKERS`). Protocol: one JSON object per line. Metrics: x, y, z, volume_mm3, surface_area_mm2, is_watertight, triangle_count. The preview (isometric PNG via app/preview_render.py, Pillow, only when `includePreview=true`) renders in parallel with the slicer.
 - app/orient.py scores orientation candidates overhang-aware; cad2stl.py uses curvature-adaptive meshing with OCC healing options explicitly off.
 - Request options: `autoOrient` (bool, default true, INVALID_AUTO_ORIENT), `quantity` (int 1..1000, default 1, INVALID_QUANTITY) and `includePreview` (bool, default false, INVALID_INCLUDE_PREVIEW).
 - SLA print time/material come from `.sl1` config.ini (`printTime`, `usedMaterial`), heuristic only as fallback; FDM time prefers seconds-accurate G-code comments over M73; G-code is read head/tail 256 KB only (app/services/slice/gcode-metadata.js, sla-stats.js).
@@ -87,6 +87,11 @@ Admin-protected endpoints (x-api-key required):
 - X-Forwarded-For is only trusted when TRUST_PROXY=true and TRUST_PROXY_CIDRS is configured.
 - Browser-origin requests to /admin/* must match ADMIN_CORS_ALLOWED_ORIGINS.
 - Shell commands use execFile with argument arrays (no shell interpolation).
+- Child processes (slicers, Python workers) get an allowlisted environment (app/utils/child-process.js); never pass ADMIN_API_KEY to them.
+- cad2stl.py may only parse an explicit CAD format (`CAD_FORMATS`); never let gmsh guess the format from a file name.
+- Archives (ZIP uploads and 3MF containers) are checked by app/services/slice/zip.js before any parser opens them; extracted files take only a lowercase extension from the archive.
+- Rate limits, queue caps and logs use the client key from app/utils/client-ip.js (IPv6 grouped by /64).
+- The container runs read-only and non-root with a memory limit; only input/, output/, configs/ and /tmp are writable.
 - Upload accepts only a single file on choosenFile field with extension validation at upload time.
 - /admin/download/:fileName must pass filename extension validation (.gcode/.sl1), path containment checks, lstat non-symlink checks, and realpath containment checks.
 - /admin/download/ALL returns a ZIP stream of all valid output files and must preserve the same containment/symlink safety guarantees plus MAX_ZIP_ENTRIES and MAX_ZIP_UNCOMPRESSED_BYTES limits.
@@ -166,6 +171,8 @@ Core keys from .env:
 - MAX_ZIP_ENTRIES
 - MAX_ZIP_UNCOMPRESSED_BYTES
 - SLICE_COMMAND_TIMEOUT_MS
+- PYTHON_WARM_WORKERS
+- CONTAINER_MEMORY_LIMIT (docker compose only)
 - DEBUG_COMMAND_LOGS
 - PYTHON_EXECUTABLE
 - VIRTUAL_ENV
@@ -204,7 +211,7 @@ Focused suites:
 - python tests/testing-scripts/rate_limit/rate_limit_regression_test_runner.py
 - python tests/testing-scripts/queue/queue_concurrency_test_runner.py --count <N> --retry-on-429 3
 
-Unit suite: `npm test` (Node `node --test` on tests/unit/*.test.js) is the fast pre-check and also runs in CI. Repeated identical slice requests now return `cache_hit: true` unless SLICE_RESULT_CACHE_TTL_MS=0.
+Unit suite: `npm test` (Node `node --test` on tests/unit/*.test.js) is the fast pre-check and also runs in CI. Python geometry steps: `python -m unittest discover -s tests/unit/python`. Repeated identical slice requests now return `cache_hit: true` unless SLICE_RESULT_CACHE_TTL_MS=0.
 
 Test organization:
 - Keep focused runners small and domain-specific (admin output, rate-limit, queue, pricing).
@@ -228,5 +235,5 @@ Test organization:
 - Test runner reference: tests/README.md
 
 ## CI/CD
-- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets.
+- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax and runs the Node and Python unit suites on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets.
 - Keep the workflow deterministic and minimal.

@@ -85,7 +85,8 @@ Public endpoints do not require admin key.
 
 ### Bootstrap
 
-- `app/server.js` - Express bootstrap, startup guards, helmet/cors, request-id propagation, docs mounting, routes, and global error handling.
+- `app/server.js` - process entry point: startup guards, warm-up, cleanup timers and graceful shutdown (running requests finish first).
+- `app/app.js` - Express application: helmet/CORS, request-id propagation, docs mounting, routes and global error handling.
 
 ### Configuration
 
@@ -103,8 +104,7 @@ Public endpoints do not require admin key.
 
 ### Routes
 
-- `app/routes/slice.routes.js` - `POST /prusa/slice`, `POST /orca/slice` with rate-limit, queue pre-check and single-file upload middleware.
-- `app/routes/jobs.routes.js` - async `POST /prusa/slice/jobs`, `POST /orca/slice/jobs`, `GET /slice/jobs/:jobId`.
+- `app/routes/slice.routes.js` - `POST /prusa/slice`, `POST /orca/slice`, their `/jobs` variants (rate limit, queue pre-check, single-file upload) and `GET /slice/jobs/:jobId`.
 - `app/routes/pricing.routes.js` - public pricing read + admin pricing mutations.
 - `app/routes/system.routes.js` - health endpoints and admin artifact listing/download endpoints.
 
@@ -113,44 +113,46 @@ Public endpoints do not require admin key.
 - `app/services/pricing.service.js` - pricing load/save/migration/lookup logic.
 - `app/services/pricing/catalog.js` - in-memory pricing catalog: normalization, material lookup, and rate calculation.
 - `app/services/pricing/normalize.js` - validation/normalization of the optional `materialCost` and `setupFee` sections.
-- `app/services/pricing/repository.js` - file-system pricing repository with primary/legacy pricing file resolution.
+- `app/services/pricing/repository.js` - reads and writes `configs/pricing.json`.
 - `app/services/admin-output.service.js` - validated admin output listing/download helpers and `ALL` ZIP bulk limit checks.
 - `app/services/slice.service.js` - end-to-end slicing orchestrator, result-cache lookup and queue error mapping.
 - `app/services/jobs/job-store.js`, `app/services/jobs/slice-jobs.service.js` - in-memory async job store and submit/status handlers.
 - `app/services/metrics.service.js` - Prometheus text-format metrics.
+- `app/services/python-status.service.js` - Python availability check for `/health/detailed`.
 - `app/services/output-retention.service.js` - periodic cleanup of old outputs and stale upload temp files.
-- `app/services/slice/command.js` - subprocess execution via `execFile` with timeout and optional debug logs.
+- `app/services/slice/command.js` - slicer execution via `execFile` with timeout, minimal environment and optional debug logs.
 - `app/services/slice/common.js` - output naming, isolated Orca output dirs, cleanup utilities.
-- `app/services/slice/engine.js` - slicer argument construction (Prusa vs Orca).
+- `app/services/slice/engine.js` - one strategy object per slicer: profile selection, build volume, arguments, output handling.
+- `app/services/slice/geometry-worker.js` - pre-warmed, single-use Python worker processes.
 - `app/services/slice/errors.js` - error classification and API error responses.
 - `app/services/slice/gcode-metadata.js` - G-code head/tail (256 KB) print-time and material metadata parsing.
-- `app/services/slice/input-processing.js` - conversion and `preprocess.py` preprocessing pipeline.
+- `app/services/slice/input-processing.js` - archive extraction, CAD conversion, preprocessing and preview steps.
 - `app/services/slice/model-stats.js` - metadata/stat parsing from slicer outputs.
-- `app/services/slice/number-utils.js` - shared numeric parser helpers.
 - `app/services/slice/options.js` - strict request option validation/parsing.
-- `app/services/slice/profiles.js` - profile selection, runtime profile generation, build-volume limits.
+- `app/services/slice/profiles.js` - profile file resolution, runtime profile generation, build-volume parsing.
 - `app/services/slice/queue.js` - FIFO queue + per-client fairness + timeout enforcement.
 - `app/services/slice/response.js` - successful slice response composition and price calculation strategies.
 - `app/services/slice/result-cache.js` - in-memory LRU/TTL slice result cache.
 - `app/services/slice/sla-stats.js` - SL1 `config.ini` print-time/material parsing.
 - `app/services/slice/transform.js` - transform planning/execution and bounds validation.
 - `app/services/slice/value-parsers.js` - safe parsing and profile filename sanitization.
-- `app/services/slice/zip.js` - ZIP safety inspection and safe extraction.
+- `app/services/slice/zip.js` - archive safety inspection (ZIP uploads and 3MF containers) and extraction.
 
 ### Utilities and API docs
 
-- `app/utils/client-ip.js` - trust-proxy-aware client IP normalization.
-- `app/utils/env.js` - environment integer parsing helpers.
-- `app/utils/logger.js` - structured processing error logging.
+- `app/utils/child-process.js` - environment allowlist and OOM preference for child processes.
+- `app/utils/client-ip.js` - trust-proxy-aware client IP and per-client key (IPv6 clients are grouped by /64).
+- `app/utils/env.js` - environment value parsing helpers.
+- `app/utils/logger.js` - structured processing error logging and log-value sanitizing.
 - `app/docs/swagger-docs.js` - OpenAPI generation for `/docs` and `/openapi.json`.
 
 ### Python helpers
 
-- `app/preprocess.py` - `preprocess` / `transform` / `preview` modes; prints `@@RESULT@@{json}` with geometry metrics (no model healing). At most 2 Python spawns per request, plus one for `preview` when `includePreview=true`.
+- `app/worker.py` - long-running entry point: imports the heavy libraries once, then runs the geometry steps of one request (JSON lines over stdin/stdout).
+- `app/preprocess.py` - mesh loading, orientation, placement, scale/rotation and geometry metrics (no model healing).
 - `app/preview_render.py` - isometric PNG preview renderer (Pillow, painter's algorithm, vertex-clustering LOD for dense meshes; no OpenGL needed).
 - `app/orient.py` - overhang-aware orientation candidate scoring.
-- `app/cad2stl.py` - STEP/IGES to STL with curvature-adaptive meshing (OCC healing options off).
-- `app/mesh2stl.py`, `app/scale_model.py` - mesh normalization and scale/rotation.
+- `app/cad2stl.py` - STEP/IGES to STL with curvature-adaptive meshing (OCC healing options off, only CAD formats are ever parsed).
 
 ---
 
@@ -630,11 +632,11 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Admin Browser CORS Control:** `/admin/*` browser-origin requests are constrained by `ADMIN_CORS_ALLOWED_ORIGINS`.
 - **Admin File Listing:** `GET /admin/output-files` requires `ADMIN_API_KEY` and returns generated output artifacts.
 - **Admin File Download:** `GET /admin/download/:fileName` requires `ADMIN_API_KEY`, allows downloading a single `.gcode` / `.sl1` artifact, and supports `ALL` for ZIP download of all valid output files within configured ZIP limits.
-- **Fail-Fast Security:** Server startup is blocked if `ADMIN_API_KEY` is missing.
+- **Fail-Fast Security:** Server startup is blocked if `ADMIN_API_KEY` is missing or blank.
 - **Security Logging:** Admin auth failures log client IP with forwarded-header-aware parsing (requires `TRUST_PROXY=true` behind proxy).
 - **Timing-Safe Auth:** Admin API key comparison uses constant-time comparison to prevent timing side-channel attacks.
-- **Upload Validation:** Multer accepts only a single file on the `choosenFile` field with file extension validation at upload time.
-- **Request Rate Limit:** Slicing endpoints are IP-rate-limited (default `3` requests / `60s`). Expired rate-limit buckets are automatically pruned.
+- **Upload Validation:** Multer accepts only a single file on the `choosenFile` field with file extension validation at upload time, at most 50 text fields of 4 KB each.
+- **Request Rate Limit:** Slicing endpoints are rate-limited per client (default `3` requests / `60s`). A client is an IPv4 address or an IPv6 /64 network.
 - **Admin Rate Limit:** Admin endpoints are IP-rate-limited (default `30` requests / `60s`) to reduce brute-force API-key attempts.
 - **Proxy Trust:** Set `TRUST_PROXY=true` only behind a reverse proxy and configure `TRUST_PROXY_CIDRS` to trusted proxy CIDRs/names; forwarded headers are ignored otherwise.
 - **Async Jobs:** `JOB_RESULT_TTL_MS` (default 1 h), `JOB_MAX_ENTRIES` (1000), `JOB_POLL_RATE_LIMIT_WINDOW_MS` / `JOB_POLL_RATE_LIMIT_MAX_REQUESTS` (60 per 60 s per IP).
@@ -644,7 +646,7 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Queue Fairness:** Per-client queue ownership is bounded (`MAX_SLICE_QUEUE_PER_IP`) so one client cannot monopolize all pending capacity.
 - **Queue Safety Limits:** Queue length and wait timeout are bounded (`MAX_SLICE_QUEUE_LENGTH`, `MAX_SLICE_QUEUE_WAIT_MS`).
 - **Upload Body Limit:** Multipart upload size is capped (`MAX_UPLOAD_BYTES`, default `500MB`).
-- **ZIP Safety Limits:** ZIP upload inspection and admin `ALL` bulk export are guarded by max entries (`MAX_ZIP_ENTRIES`, default `500`) and max cumulative size (`MAX_ZIP_UNCOMPRESSED_BYTES`, default `500MB`).
+- **ZIP Safety Limits:** ZIP uploads, 3MF containers and the admin `ALL` bulk export are guarded by max entries (`MAX_ZIP_ENTRIES`, default `500`) and max cumulative size (`MAX_ZIP_UNCOMPRESSED_BYTES`, default `500MB`).
 - **ZIP Content Rule:** ZIP uploads must contain exactly one supported source file; unsupported or suspicious ZIP contents are rejected and cleaned up.
 - **Body Parser Limits:** JSON/form payload size is capped (`JSON_BODY_LIMIT`, `FORM_BODY_LIMIT`, default `1mb`).
 - **Slicer Profiles:** Stored in `configs/prusa/*.ini` and `configs/orca/*.json`.
@@ -652,28 +654,17 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - **Model Fidelity Policy:** Uploaded model data is never auto-healed or shape-corrected; invalid/non-printable source data is rejected with a clear error. Orientation (`autoOrient`) only rotates the model.
 - **Supply-Chain Integrity:** Docker build pins and verifies SHA256 checksums for downloaded PrusaSlicer and OrcaSlicer AppImages.
 - **Python Resolver Security:** `PYTHON_EXECUTABLE` must be absolute and existing when set; fallback resolution uses `VIRTUAL_ENV` and known absolute runtime paths.
+- **Warm Geometry Workers:** `PYTHON_WARM_WORKERS` (default `1`, about 150 MB memory each) Python processes are started ahead of the next request. With `MAX_CONCURRENT_SLICES` above 1, raise it to the same value. `0` starts the process on demand.
+- **Child Process Isolation:** Slicers and Python workers receive a minimal environment without `ADMIN_API_KEY`, and a worker never serves two requests.
+- **Container Hardening:** The container runs as a non-root user with a read-only root filesystem, no capabilities, and a memory limit (`CONTAINER_MEMORY_LIMIT` in `.env`, default `4g`). Only `input/`, `output/`, `configs/` and an in-memory `/tmp` are writable.
 - **Command Debugging:** `DEBUG_COMMAND_LOGS=true` enables verbose converter/slicer stdout/stderr logging.
-
----
-
-## 📝 Security & Runtime Change Snapshot (2026-04-21)
-
-This repository currently includes the following synchronized changes across implementation and docs:
-
-- **Admin security hardening:** mandatory startup guard for `ADMIN_API_KEY`, timing-safe API key verification, and request-id-aware unauthorized logging.
-- **Rate-limit controls:** dedicated admin limiter (`ADMIN_RATE_LIMIT_EXCEEDED`), public slicing limiter (`RATE_LIMIT_EXCEEDED`), and Retry-After-aware 429 responses.
-- **Proxy trust controls:** forwarded header trust only when `TRUST_PROXY=true` and `TRUST_PROXY_CIDRS` is configured, with shared normalized client IP resolution.
-- **Queue fairness and resilience:** FIFO queue with bounded concurrency, per-client queued+active cap (`MAX_SLICE_QUEUE_PER_IP`), queue wait timeout, and explicit queue error codes.
-- **Admin output download hardening:** extension allowlist (`.gcode`, `.sl1`), `ALL` ZIP bulk download support, path/symlink/realpath checks, and pre-stream bulk ZIP resource limits.
-- **Python subprocess execution hardening:** centralized Python executable resolution, absolute-path validation, startup fail-fast behavior, and secure converter/orientation/transform subprocess execution.
-- **Docker supply-chain validation:** build-time SHA256 verification for slicer AppImages.
-- **Documentation synchronization:** global Claude guides (`CLAUDE.md`, `.claude/CLAUDE.md`) and folder-local guides under `app/`, `configs/`, and `tests/testing-scripts/`.
 
 ---
 
 ## 🧪 Tests
 
 - Fast unit suite: `npm test` (Node `node --test`, `tests/unit/*.test.js`), also run in CI.
+- Python unit suite: `python -m unittest discover -s tests/unit/python` (needs `requirements.txt`), also run in CI.
 - Integration runners: see [`tests/README.md`](tests/README.md). Repeated identical slice requests return `cache_hit: true` unless `SLICE_RESULT_CACHE_TTL_MS=0`.
 
 ## 🧪 Test publication policy

@@ -1,6 +1,6 @@
 # App Folder - Local Claude Guide
 
-Last synchronized: 2026-11-27
+Last synchronized: 2026-12-25
 
 ## Scope
 
@@ -19,10 +19,13 @@ This document describes the application runtime inside app/.
 ### Bootstrap and wiring
 
 - app/server.js
-  - Starts the Express app, enforces mandatory ADMIN_API_KEY at startup, and initializes required directories and pricing cache.
-  - Applies helmet policies (standard for API, dedicated CSP for /docs and /openapi.json).
+  - Process entry point: enforces ADMIN_API_KEY (missing or blank refuses startup), initializes directories, pricing cache, cleanup timer and warm workers.
+  - Graceful shutdown on SIGTERM/SIGINT: running requests finish first.
+- app/app.js
+  - `createApp()` builds the Express application (importable by tests, no listening socket).
+  - One helmet policy for every route including /docs (no inline scripts).
   - Resolves trust proxy from TRUST_PROXY + TRUST_PROXY_CIDRS.
-  - Applies dynamic CORS policy and requestId propagation via X-Request-Id.
+  - Applies dynamic CORS policy (case-insensitive /admin match) and requestId propagation via X-Request-Id (client value kept only when short and printable).
   - Registers JSON and urlencoded body limits, Swagger endpoints, business routes, 404 handler, and global error handler.
 
 ### Configuration modules
@@ -60,11 +63,8 @@ This document describes the application runtime inside app/.
 ### Routes
 
 - app/routes/slice.routes.js
-  - Declares POST /prusa/slice and POST /orca/slice.
-  - Applies sliceRateLimiter and sliceQueuePrecheck before multer upload.
-  - Enforces upload.single('choosenFile') and extension whitelist.
-- app/routes/jobs.routes.js
-  - Declares POST /prusa/slice/jobs, POST /orca/slice/jobs (202 {success, jobId, status:'queued', statusUrl}) and GET /slice/jobs/:jobId (jobPollRateLimiter).
+  - Declares POST /prusa/slice, POST /orca/slice and their /jobs variants (202 {success, jobId, status:'queued', statusUrl}) behind one shared chain: sliceRateLimiter, sliceQueuePrecheck, single-file upload.
+  - Declares GET /slice/jobs/:jobId (jobPollRateLimiter).
 - app/routes/pricing.routes.js
   - Declares GET /pricing (public).
   - Declares admin mutation routes for create/update/delete pricing entries, optional `materialCostPerUnit` on create/PATCH, and PUT /pricing/:technology/setup-fee.
@@ -81,8 +81,7 @@ This document describes the application runtime inside app/.
   - Facade service that coordinates pricing load/save lifecycle and exposes stable pricing APIs to routes and slicer modules.
   - Delegates persistence to repository and material/domain logic to catalog modules.
 - app/services/pricing/repository.js
-  - File-system repository for pricing payload read/write and candidate-file discovery.
-  - Handles primary/legacy pricing source resolution.
+  - Reads and writes configs/pricing.json.
 - app/services/pricing/normalize.js
   - Validation/normalization of the optional materialCost and setupFee pricing sections (invalid entries dropped).
 - app/services/pricing/catalog.js
@@ -106,20 +105,20 @@ This document describes the application runtime inside app/.
 ### Services: slice submodules
 
 - app/services/slice/command.js
-  - Runs external binaries via execFile with argument arrays.
-  - Enforces SLICE_COMMAND_TIMEOUT_MS and optional DEBUG_COMMAND_LOGS output.
+  - Runs the slicer binaries via execFile with argument arrays and the allowlisted child environment.
+  - Enforces SLICE_COMMAND_TIMEOUT_MS (SIGKILL) and optional DEBUG_COMMAND_LOGS output.
 - app/services/slice/common.js
-  - Shared helpers for supported extensions, deterministic output naming, isolated Orca output dirs, file alignment, and cleanup.
+  - Shared helpers for output naming (length limit, random suffix), isolated Orca output dirs, file alignment, and cleanup.
 - app/services/slice/engine.js
-  - Resolves slicer executable name by engine.
+  - `ENGINES.prusa` / `ENGINES.orca` strategy objects: profile selection, build-volume limits, runtime profile, slicing and output handling. Add a new engine here, not with engine checks elsewhere.
   - Builds argument arrays for Prusa (`--center` from profile bed_shape, fallback 100,100) and Orca (`--arrange 1 --orient 0`, `--load-filaments` material JSON) commands.
 - app/services/slice/errors.js
-  - Classifies pipeline failures (geometry, zip, timeout, unsupported format, Orca profile mismatch).
-  - Converts exceptions to stable API error responses.
+  - `RequestError` for rejections with a fixed status/errorCode; `toErrorResult` classifies every pipeline failure into a stable API error response.
+- app/services/slice/geometry-worker.js
+  - `GeometryWorker` (one Python process, sequential steps, timeout) and `GeometryWorkerPool` (`acquire`/`release`, PYTHON_WARM_WORKERS standby processes). One worker serves one request.
 - app/services/slice/input-processing.js
-  - Converts supported model/CAD inputs to STL via Python scripts (cad2stl.py for STEP/IGES first).
-  - Runs preprocess.py once (normalize, optional orientation per `autoOrient`, geometry metrics); at most 2 Python spawns per request.
-  - renderPreview runs the `preview` mode on the final STL when `includePreview=true`; failures are logged and never fail the slice.
+  - `prepareModel` (archive check/extraction, CAD conversion, preprocessing), `transformModel`, `renderPreview` on the request's worker.
+  - A preview failure is logged and never fails the slice.
 - app/services/slice/model-stats.js
   - Parses slicer outputs for print-time/material stats (`print_time_source`, `material_used_g`, `material_used_ml`).
   - Falls back to a print-time heuristic only when slicer metadata is absent.
@@ -129,8 +128,6 @@ This document describes the application runtime inside app/.
   - Reads `printTime` and `usedMaterial` from the `.sl1` config.ini.
 - app/services/slice/result-cache.js
   - In-memory LRU+TTL result cache (SLICE_RESULT_CACHE_TTL_MS, SLICE_RESULT_CACHE_MAX_ENTRIES); key excludes `quantity`.
-- app/services/slice/number-utils.js
-  - Shared positive-integer parsing helper for queue/zip settings.
 - app/services/slice/options.js
   - Validates request fields: layerHeight, material, infill, size/scale/rotation, unit, autoOrient, quantity, includePreview, and profile overrides.
   - Enforces engine/technology layer constraints and material-technology compatibility.
@@ -151,27 +148,28 @@ This document describes the application runtime inside app/.
 - app/services/slice/value-parsers.js
   - Normalizes numeric/boolean/unit inputs and sanitizes profile override filenames.
 - app/services/slice/zip.js
-  - Performs ZIP guard checks (entry count, cumulative uncompressed size, path safety, encryption rejection, exact single supported source file requirement).
+  - Archive guard checks for ZIP uploads and 3MF containers (entry count, real uncompressed size, path safety, encryption rejection), exact single supported source file requirement for ZIP.
 
 ### Utilities and docs generation
 
+- app/utils/child-process.js
+  - `buildChildEnv` (environment allowlist) and `preferAsOomVictim` for every child process.
 - app/utils/client-ip.js
-  - Provides normalized client IP retrieval using Express trust-proxy behavior.
+  - Normalized client IP using Express trust-proxy behavior and the per-client key (IPv6 /64) used by limits and queue caps.
 - app/utils/env.js
-  - Shared environment integer parsing helpers.
+  - Shared environment parsing helpers.
 - app/utils/logger.js
-  - Provides structured error logging helper for processing failures.
+  - Structured error logging and `toLogValue` for client-supplied values in log lines.
 - app/docs/swagger-docs.js
   - Generates OpenAPI document used by /openapi.json and Swagger UI /docs.
 
 ## Python Helper Scripts in app/
 
-- app/cad2stl.py: CAD-to-STL conversion (curvature-adaptive meshing sized from bbox diagonal, OCC healing options off).
-- app/mesh2stl.py: mesh normalization to STL.
+- app/worker.py: worker entry point (JSON lines), warm imports, address-space limit, maps failures to INVALID_SOURCE_GEOMETRY / PROCESSING_FAILED.
+- app/cad2stl.py: CAD-to-STL conversion with an explicit format allowlist (curvature-adaptive meshing sized from bbox diagonal, OCC healing options off).
+- app/preprocess.py: mesh loading without external assets, orientation, plate placement, transform, metrics. No model healing.
 - app/orient.py: overhang-aware orientation candidate scoring.
-- app/preprocess.py: `preprocess`, `transform` and `preview` modes; prints `@@RESULT@@{json}` (x, y, z, volume_mm3, surface_area_mm2, is_watertight, triangle_count; preview: width, height, format). No model healing.
 - app/preview_render.py: isometric PNG renderer (Pillow painter's algorithm, vertex-clustering LOD above 40k faces; preview only, never used for slicing).
-- app/scale_model.py: scale/rotation transform execution.
 
 ## Endpoint Behavior Notes
 

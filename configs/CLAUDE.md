@@ -1,6 +1,6 @@
 # Configs Folder - Local Claude Guide
 
-Last synchronized: 2026-11-27
+Last synchronized: 2026-12-25
 
 ## Scope
 

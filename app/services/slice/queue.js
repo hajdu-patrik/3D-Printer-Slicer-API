@@ -3,16 +3,11 @@
  */
 
 const { DEFAULTS } = require('../../config/constants');
-const { parsePositiveInt } = require('../../utils/env');
+const { parsePositiveInt, parseTimerMs } = require('../../utils/env');
 
 const MAX_SLICE_QUEUE_LENGTH = parsePositiveInt(process.env.MAX_SLICE_QUEUE_LENGTH, DEFAULTS.MAX_SLICE_QUEUE_LENGTH);
 const MAX_SLICE_QUEUE_PER_IP = parsePositiveInt(process.env.MAX_SLICE_QUEUE_PER_IP, DEFAULTS.MAX_SLICE_QUEUE_PER_IP);
-/** Longest delay setTimeout supports; larger values would fire at once. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
-const MAX_SLICE_QUEUE_WAIT_MS = Math.min(
-    parsePositiveInt(process.env.MAX_SLICE_QUEUE_WAIT_MS, DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS),
-    MAX_TIMER_MS
-);
+const MAX_SLICE_QUEUE_WAIT_MS = parseTimerMs(process.env.MAX_SLICE_QUEUE_WAIT_MS, DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS);
 const MAX_CONCURRENT_SLICES = parsePositiveInt(process.env.MAX_CONCURRENT_SLICES, DEFAULTS.MAX_CONCURRENT_SLICES);
 
 const sliceQueue = [];

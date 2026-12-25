@@ -24,6 +24,19 @@ function parseNonNegativeInt(value, fallback) {
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+/** Longest delay timers support. A larger one would make them fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * Parse a duration that is used as a timer delay.
+ * @param {string | number | undefined} value Raw value in milliseconds.
+ * @param {number} fallback Fallback when parsing fails or value is not positive.
+ * @returns {number} Positive duration a timer can handle.
+ */
+function parseTimerMs(value, fallback) {
+    return Math.min(parsePositiveInt(value, fallback), MAX_TIMER_MS);
+}
+
 /**
  * Parse comma-separated values, dropping empty items.
  * @param {string | undefined} value Raw value.
@@ -36,4 +49,4 @@ function parseCsv(value) {
         .filter(Boolean);
 }
 
-module.exports = { parsePositiveInt, parseNonNegativeInt, parseCsv };
+module.exports = { parsePositiveInt, parseNonNegativeInt, parseTimerMs, parseCsv };

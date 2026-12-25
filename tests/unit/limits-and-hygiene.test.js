@@ -15,7 +15,7 @@ const { RequestError, toErrorResult } = require('../../app/services/slice/errors
 const { runCommand } = require('../../app/services/slice/command');
 const { buildChildEnv } = require('../../app/utils/child-process');
 const { toClientKey } = require('../../app/utils/client-ip');
-const { parsePositiveInt, parseNonNegativeInt, parseCsv } = require('../../app/utils/env');
+const { parsePositiveInt, parseNonNegativeInt, parseTimerMs, parseCsv } = require('../../app/utils/env');
 const { toLogValue } = require('../../app/utils/logger');
 
 const APP_ROOT = path.resolve(__dirname, '..', '..', 'app');
@@ -73,6 +73,7 @@ test('log values stay on one line', () => {
 test('environment helpers fall back on unusable values', () => {
     assert.deepEqual([parsePositiveInt('5', 1), parsePositiveInt('0', 1), parsePositiveInt('x', 1), parsePositiveInt(undefined, 1)], [5, 1, 1, 1]);
     assert.deepEqual([parseNonNegativeInt('0', 1), parseNonNegativeInt('-1', 1)], [0, 1]);
+    assert.deepEqual([parseTimerMs('250', 1), parseTimerMs('99999999999', 1), parseTimerMs('-1', 7)], [250, 2 ** 31 - 1, 7]);
     assert.deepEqual(parseCsv(' a, ,b '), ['a', 'b']);
 });
 

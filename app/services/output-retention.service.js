@@ -8,14 +8,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { OUTPUT_EXTENSIONS } = require('../config/constants');
 const { OUTPUT_DIR, HELP_FILES_DIR } = require('../config/paths');
-const { parseNonNegativeInt } = require('../utils/env');
+const { parseNonNegativeInt, parseTimerMs } = require('../utils/env');
 
 const HOUR_MS = 60 * 60 * 1000;
 const OUTPUT_RETENTION_HOURS = parseNonNegativeInt(process.env.OUTPUT_RETENTION_HOURS, 168);
 const UPLOAD_TEMP_RETENTION_MINUTES = parseNonNegativeInt(process.env.UPLOAD_TEMP_RETENTION_MINUTES, 60);
 const CLEANUP_INTERVAL_MS = Math.max(
     60_000,
-    parseNonNegativeInt(process.env.OUTPUT_CLEANUP_INTERVAL_MS, HOUR_MS)
+    parseTimerMs(process.env.OUTPUT_CLEANUP_INTERVAL_MS, HOUR_MS)
 );
 
 /** Isolated dirs are created by createIsolatedOutputDir(): `orca-job-<ms>-<random>`. */

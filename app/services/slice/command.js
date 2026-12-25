@@ -5,12 +5,12 @@
 const { execFile } = require('node:child_process');
 const { DEFAULTS } = require('../../config/constants');
 const { buildChildEnv, preferAsOomVictim } = require('../../utils/child-process');
-const { parsePositiveInt } = require('../../utils/env');
+const { parseTimerMs } = require('../../utils/env');
 
 const DEBUG_COMMAND_LOGS = process.env.DEBUG_COMMAND_LOGS === 'true';
 const MAX_LOG_OUTPUT = DEFAULTS.MAX_LOG_OUTPUT;
 const MAX_COMMAND_OUTPUT_BYTES = 10 * 1024 * 1024;
-const COMMAND_TIMEOUT_MS = parsePositiveInt(process.env.SLICE_COMMAND_TIMEOUT_MS, DEFAULTS.SLICE_COMMAND_TIMEOUT_MS);
+const COMMAND_TIMEOUT_MS = parseTimerMs(process.env.SLICE_COMMAND_TIMEOUT_MS, DEFAULTS.SLICE_COMMAND_TIMEOUT_MS);
 
 /**
  * Truncate command output for safe/compact logging.

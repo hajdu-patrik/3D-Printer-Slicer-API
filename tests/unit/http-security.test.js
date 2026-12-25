@@ -122,6 +122,16 @@ test('an unused second file input does not break the upload', async () => {
     }
 });
 
+test('huge array indexes in field names are refused before the parser walks them', async () => {
+    for (const index of ['4294967294', '0004294967294', '101']) {
+        const startedAt = Date.now();
+        const { status, body } = await upload(modelForm({ [`a[${index}]`]: '1', 'a[k]': '1' }));
+        assert.deepEqual([status, body.errorCode], [400, 'UPLOAD_ERROR'], index);
+        assert.ok(Date.now() - startedAt < 1000);
+    }
+    assert.equal((await upload(modelForm({ 'a[100]': '1', 'a[k]': '1', quantity: '0' }))).body.errorCode, 'INVALID_QUANTITY');
+});
+
 test('repeated and nested option fields are rejected, never silently ignored', async () => {
     const expected = {
         material: /^INVALID_MATERIAL/,

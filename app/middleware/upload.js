@@ -26,6 +26,9 @@ const parseMultipart = multer({
         fileSize: parsePositiveInt(process.env.MAX_UPLOAD_BYTES, DEFAULTS.MAX_UPLOAD_BYTES),
         fields: DEFAULTS.MAX_UPLOAD_FIELDS,
         fieldSize: DEFAULTS.MAX_UPLOAD_FIELD_BYTES,
+        // The parser walks every index up to the largest one in a field name such as a[4294967294].
+        fieldArrayIndexLimit: DEFAULTS.MAX_UPLOAD_FIELDS,
+        fieldNestingDepth: DEFAULTS.MAX_UPLOAD_FIELD_DEPTH,
         // Browsers send an empty part for every unused file input, so files are bounded by the part count.
         parts: DEFAULTS.MAX_UPLOAD_FIELDS + 1
     },

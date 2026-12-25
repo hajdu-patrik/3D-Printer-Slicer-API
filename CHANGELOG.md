@@ -2,22 +2,52 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v3.4.0 (2026-12-25)
+
+Security release. **Update every running instance and set a new `ADMIN_API_KEY` afterwards**: earlier versions could be made to run code from an uploaded file, and that code could read the environment of the service.
+
+### Security
+
+- CAD uploads are parsed only as the format the file claims to be. The converter environment and the slicer processes no longer receive `ADMIN_API_KEY` or any other service secret.
+- ZIP uploads and 3MF containers are checked before a parser inflates them. The limits hold for the real content, not only for the declared sizes. File names from an archive never reach the file system.
+- Mesh files cannot load external assets. Coordinates that are not finite numbers are rejected.
+- One uploaded file can no longer exhaust the memory of the host: the container has a memory limit (`CONTAINER_MEMORY_LIMIT`, default `4g`), the geometry process has its own limit, and the kernel stops a slicer before the API.
+- Field names of a multipart body are limited, so a tiny request can no longer block the service.
+- IPv6 clients share one rate limit and queue quota per /64 network.
+- `/ADMIN/...` in any letter case gets the same CORS rule as `/admin/...`.
+- One strict Content-Security-Policy for all routes, Swagger UI included. Client-supplied values are cleaned before they are logged, and malformed uploads answer 400 instead of 500.
+- The container runs with a read-only root file system; the application files belong to root. System packages are updated during the build, `pip` and the unused OrcaSlicer web resources are removed. Known critical findings of the image: 2 -> 0.
+- `ops/monitoring/setup-monitoring.sh` takes the password from a prompt, not from the command line, and has no example password.
+- `minimatch` override raised to `^11.0.10` (GHSA-3924-r96c-gp9w).
+
+### Performance
+
+- The geometry steps of a request run in one Python process that is started in advance (`PYTHON_WARM_WORKERS`, default 1) instead of up to four processes. A small model is answered in about a quarter of the earlier time.
+- The preview is rendered while the slicer runs.
+- A request that is in the result cache is answered without waiting in the queue.
+- Slicing results, print times, material amounts and prices are unchanged.
+
+### Fixed
+
+- Swagger UI: "Try it out" sent `0` for every optional number and always got `INVALID_SIZE_OPTIONS`.
+- A nested `quantity` field answered 500 instead of `INVALID_QUANTITY`.
+- Broken ZIP files and empty STEP/IGES files answered 500; they now get `INVALID_SOURCE_ARCHIVE` and `INVALID_SOURCE_GEOMETRY`.
+- `docker stop` lets running requests and async jobs finish.
+- The slicing test runners exit with an error code when a check fails.
 
 ### Changed
 
 - Runtime moved from Node.js 24 to Node.js 26 LTS (Dockerfile NodeSource repository and CI).
-- Python pins: `pillow` 12.3.0 -> 13.0.0 (security fixes), `trimesh` 4.11.5 -> 5.2.6, `numpy` 2.4.4 -> 2.5.5, `scipy` 1.17.1 -> 1.18.1, `lxml` 6.1.3 -> 6.2.1, `networkx` 3.4.2 -> 3.7, `numpy-stl` 3.2.0 -> 4.1.4.
-- `helmet` 8.3.0 -> 9.0.0; the response headers are unchanged.
-- `package.json` denies the `@scarf/scarf` install script (usage telemetry pulled in by Swagger UI).
+- Python pins: `pillow` 12.3.0 -> 13.0.0 (security fixes), `trimesh` 4.11.5 -> 5.2.6, `numpy` 2.4.4 -> 2.5.5, `scipy` 1.17.1 -> 1.18.1, `lxml` 6.1.3 -> 6.2.1, `networkx` 3.4.2 -> 3.7. `numpy-stl` is removed, nothing used it.
+- `helmet` 8.3.0 -> 9.0.0. `package.json` denies the `@scarf/scarf` install script (usage telemetry pulled in by Swagger UI).
+- A multipart body may have at most 100 text fields of 64 KB each. `X-Request-Id` values with spaces or more than 128 characters are replaced.
+- The legacy `app/config/pricing.json` is no longer read; prices live in `configs/pricing.json`.
+- Slicer differences live in one strategy object per engine (`app/services/slice/engine.js`). Unused modules, duplicate runtime folders and stale documentation are removed.
+- CI also runs the Python unit tests, with a read-only token.
 
-### Security
+### Validation (v3.4.0)
 
-- `minimatch` override raised to `^11.0.10` (GHSA-3924-r96c-gp9w).
-
-### Validation
-
-- Against the rebuilt Docker image: `full_api_test_runner` 21/21, `invalid_geometry` 5/5, `unsupported_upload` 2/2, `pricing_cycle` 12/12, admin output, queue and rate-limit runners passed; `npm test` 46/46.
+@@VALIDATION@@
 
 ## v3.3.0 (2026-11-27)
 

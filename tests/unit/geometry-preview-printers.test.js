@@ -9,8 +9,8 @@ const path = require('node:path');
 
 const { parseSliceOptions } = require('../../app/services/slice/options');
 const { buildModelGeometry } = require('../../app/services/slice/response');
+const { ENGINES } = require('../../app/services/slice/engine');
 const {
-    resolveBuildVolumeLimits,
     resolvePrusaBedCenter,
     resolveMaterialOverlayPath,
     resolvePrinterProfilePrefix
@@ -61,19 +61,18 @@ test('printer-specific material overlays win, with generic fallback', () => {
 test('MK4 profiles expose the real MK4 build volume and bed center', () => {
     for (const layer of ['0.1', '0.2', '0.3']) {
         const profile = path.join(CONFIGS, 'prusa', `MK4_FDM_${layer}mm.ini`);
-        assert.deepEqual(resolveBuildVolumeLimits('prusa', 'FDM', profile, null).max, { x: 250, y: 210, z: 220 });
+        assert.deepEqual(ENGINES.prusa.resolveBuildVolumeLimits({ baseConfigFile: profile }, 'FDM').max, { x: 250, y: 210, z: 220 });
         assert.deepEqual(resolvePrusaBedCenter(profile), { x: 125, y: 105 });
     }
 });
 
 test('Bambu A1 and A1 mini machine profiles expose their build volumes', () => {
-    const process02 = path.join(CONFIGS, 'orca', 'FDM_0.2mm.json');
     assert.deepEqual(
-        resolveBuildVolumeLimits('orca', 'FDM', process02, path.join(CONFIGS, 'orca', 'Bambu_A1_0.4_nozzle.json')).max,
+        ENGINES.orca.resolveBuildVolumeLimits({ machineConfigFile: path.join(CONFIGS, 'orca', 'Bambu_A1_0.4_nozzle.json') }, 'FDM').max,
         { x: 256, y: 256, z: 256 }
     );
     assert.deepEqual(
-        resolveBuildVolumeLimits('orca', 'FDM', process02, path.join(CONFIGS, 'orca', 'Bambu_A1_mini_0.4_nozzle.json')).max,
+        ENGINES.orca.resolveBuildVolumeLimits({ machineConfigFile: path.join(CONFIGS, 'orca', 'Bambu_A1_mini_0.4_nozzle.json') }, 'FDM').max,
         { x: 180, y: 180, z: 180 }
     );
 });

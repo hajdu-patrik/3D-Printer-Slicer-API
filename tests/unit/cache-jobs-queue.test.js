@@ -161,7 +161,7 @@ test('queue: per-client limit (429) then queue full (503), then drains', async (
         body: { success: false, error: 'Slice queue is full. Please retry later.', errorCode: 'SLICE_QUEUE_FULL' }
     });
     assert.equal(queue.toQueueErrorResponse(new queue.SliceQueueClientLimitError()).status, 429);
-    assert.equal(queue.toQueueErrorResponse(new Error('QUEUE_TIMEOUT|waited too long')).body.errorCode, 'SLICE_QUEUE_TIMEOUT');
+    assert.equal(queue.toQueueErrorResponse(new queue.SliceQueueTimeoutError()).body.errorCode, 'SLICE_QUEUE_TIMEOUT');
     assert.equal(queue.toQueueErrorResponse(new Error('other')), null);
 
     // Drain FIFO: each release completes the active job and starts the next.

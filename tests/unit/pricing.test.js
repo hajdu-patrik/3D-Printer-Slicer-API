@@ -67,8 +67,7 @@ test('buildSliceSuccessResponse exposes price_breakdown and stats price', () => 
         technology: 'FDM',
         material: 'PLA',
         infillPercentage: '20%',
-        orcaMachineConfigFile: null,
-        baseConfigFile: '/x/FDM_0.2mm.ini',
+        profiles: { prusa_profile: 'FDM_0.2mm.ini' },
         transformOptions: { unit: 'mm', scalePercent: null },
         transformPlan: {
             keepProportions: true,

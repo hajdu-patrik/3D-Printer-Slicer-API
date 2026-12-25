@@ -34,8 +34,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN python3 -m venv "$VIRTUAL_ENV"
 COPY requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip setuptools wheel \
-    && pip install -r requirements.txt
+    pip install --upgrade pip \
+    && pip install -r requirements.txt \
+    && pip uninstall --yes pip
 
 # Install Node dependencies
 COPY package.json package-lock.json ./
@@ -44,6 +45,7 @@ RUN --mount=type=cache,target=/root/.npm \
 
 # ==============================================================================
 # Stage 2: Runtime slicers - extract AppImages
+# resources/web is dropped: it only serves the Orca GUI and bundles vulnerable JavaScript libraries.
 # ==============================================================================
 FROM ubuntu:24.04 AS slicer-base
 
@@ -68,7 +70,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && echo "$ORCA_APPIMAGE_SHA256  OrcaSlicer.AppImage" | sha256sum -c - \
     && chmod +x OrcaSlicer.AppImage \
     && ./OrcaSlicer.AppImage --appimage-extract \
-    && mv squashfs-root orca-squashfs-root
+    && mv squashfs-root orca-squashfs-root \
+    && rm -rf orca-squashfs-root/resources/web
 
 # ==============================================================================
 # Stage 3: Final runtime - Ubuntu 24.04 (Optimized for size & security)
@@ -94,6 +97,7 @@ RUN groupadd --system slicer \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg python3 \
         libglu1-mesa libgtk-3-0 libegl1 libwebkit2gtk-4.1-0 \
@@ -120,15 +124,14 @@ RUN ln -sf /opt/prusaslicer/AppRun /usr/local/bin/prusa-slicer \
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app/node_modules ./node_modules
 
-# 5. Copy Application code and configs (Owned by slicer)
-COPY --chown=slicer:slicer app/ ./
-COPY --chown=slicer:slicer configs/ ./configs/
-COPY --chown=slicer:slicer package.json package-lock.json ./
+# 5. Copy application code (Owned by root - a compromised slicer process cannot change it)
+COPY app/ package.json ./
+RUN python3 -m compileall -q -d /app ./*.py
 
-# 6. Create runtime directories with exact ownership
-# Root-scoped runtime folders inside WORKDIR (/app): input/, output/, configs/
-RUN mkdir -p input output configs \
-    && chown -R slicer:slicer input output configs
+# 6. Runtime directories are the only writable part of WORKDIR (/app): input/, output/, configs/
+COPY --chown=slicer:slicer configs/ ./configs/
+RUN mkdir -p input output \
+    && chown slicer:slicer input output configs
 
 # Switch to safe user
 USER slicer
@@ -136,6 +139,6 @@ USER slicer
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=5 \
-    CMD node -e "const http=require('http');const req=http.get('http://127.0.0.1:3000/health',res=>process.exit(res.statusCode===200?0:1));req.on('error',()=>process.exit(1));req.setTimeout(5000,()=>{req.destroy();process.exit(1);});"
+    CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health',{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 
 CMD ["node", "server.js"]

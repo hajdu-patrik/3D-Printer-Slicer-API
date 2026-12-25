@@ -4,18 +4,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DEFAULTS } = require('../config/constants');
+const { DEFAULTS, OUTPUT_EXTENSIONS } = require('../config/constants');
 const { OUTPUT_DIR } = require('../config/paths');
-const { parsePositiveInt } = require('./slice/number-utils');
+const { parsePositiveInt } = require('../utils/env');
 
-const ALLOWED_OUTPUT_EXTENSIONS = new Set(['.gcode', '.sl1']);
 const BULK_DOWNLOAD_ALL_TOKEN = 'ALL';
-const MAX_BULK_DOWNLOAD_ENTRIES = parsePositiveInt(
-    process.env.MAX_ZIP_ENTRIES || `${DEFAULTS.MAX_ZIP_ENTRIES}`,
-    DEFAULTS.MAX_ZIP_ENTRIES
-);
+const MAX_BULK_DOWNLOAD_ENTRIES = parsePositiveInt(process.env.MAX_ZIP_ENTRIES, DEFAULTS.MAX_ZIP_ENTRIES);
 const MAX_BULK_DOWNLOAD_BYTES = parsePositiveInt(
-    process.env.MAX_ZIP_UNCOMPRESSED_BYTES || `${DEFAULTS.MAX_ZIP_UNCOMPRESSED_BYTES}`,
+    process.env.MAX_ZIP_UNCOMPRESSED_BYTES,
     DEFAULTS.MAX_ZIP_UNCOMPRESSED_BYTES
 );
 
@@ -30,7 +26,7 @@ function createFailure(status, error, errorCode) {
 
 function isAllowedOutputFileName(fileName) {
     if (!fileName || fileName.includes('/') || fileName.includes('\\')) return false;
-    return ALLOWED_OUTPUT_EXTENSIONS.has(path.extname(fileName).toLowerCase());
+    return OUTPUT_EXTENSIONS.has(path.extname(fileName).toLowerCase());
 }
 
 function isPathWithin(parentPath, candidatePath) {

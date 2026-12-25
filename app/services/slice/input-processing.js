@@ -1,147 +1,101 @@
 /**
- * Input conversion and orientation pipeline helpers.
+ * Geometry steps of the slice pipeline: source conversion, preprocessing and preview.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { EXTENSIONS } = require('../../config/constants');
-const { PYTHON_EXECUTABLE } = require('../../config/python');
-const { runCommand } = require('./command');
+const { extractFirstSupportedFromZip, assertSafeModelContainer } = require('./zip');
 
 /**
- * Convert supported non-STL inputs to STL for downstream slicing.
- * @param {string} processableFile Source file path.
- * @param {string[]} filesCleanupList Temporary file collector.
- * @returns {Promise<string>} Final STL-compatible file path.
- */
-async function convertInputToStl(processableFile, filesCleanupList) {
-    const currentExt = path.extname(processableFile).toLowerCase();
-    let finalStlPath = processableFile;
-
-    if (['.obj', '.3mf', '.ply'].includes(currentExt)) {
-        console.log('[INFO] Converting Mesh to STL...');
-        finalStlPath = processableFile + '.stl';
-        filesCleanupList.push(finalStlPath);
-        await runCommand(PYTHON_EXECUTABLE, ['mesh2stl.py', processableFile, finalStlPath]);
-        return finalStlPath;
-    }
-
-    if (EXTENSIONS.cad.includes(currentExt)) {
-        console.log('[INFO] Converting CAD to STL...');
-        finalStlPath = processableFile + '.stl';
-        filesCleanupList.push(finalStlPath);
-        await runCommand(PYTHON_EXECUTABLE, ['cad2stl.py', processableFile, finalStlPath]);
-        return finalStlPath;
-    }
-
-    return finalStlPath;
-}
-
-/**
- * Attempt orientation optimization and fall back to original file on failure.
- * @param {string} processableFile STL input path.
- * @param {'FDM'|'SLA'} technology Active technology mode.
- * @param {string[]} filesCleanupList Temporary file collector.
- * @returns {Promise<string>} Optimized or original STL path.
- */
-async function tryOptimizeOrientation(processableFile, technology, filesCleanupList) {
-    console.log(`[INFO] Optimizing orientation for ${technology}...`);
-    const orientedStlPath = processableFile.replace('.stl', '_oriented.stl');
-
-    try {
-        await runCommand(PYTHON_EXECUTABLE, ['orient.py', processableFile, orientedStlPath, technology]);
-        if (fs.existsSync(orientedStlPath)) {
-            filesCleanupList.push(orientedStlPath);
-            return orientedStlPath;
-        }
-    } catch (error_) {
-        console.warn(`[WARN] Orientation optimization failed, proceeding with original. Error: ${error_.message}`);
-    }
-
-    return processableFile;
-}
-
-const RESULT_MARKER = '@@RESULT@@';
-const CAD_CONVERTER_EXTENSIONS = new Set(['.step', '.stp', '.igs', '.iges']);
-
-/**
- * Extract the geometry JSON line emitted by preprocess.py.
- * @param {string} stdout Python stdout.
+ * Attach the height alias used by the stats module.
+ * @param {{z: number}} metrics Worker metrics.
  * @returns {{x: number, y: number, z: number, height_mm: number, volume_mm3: number, surface_area_mm2: number, is_watertight: boolean, triangle_count: number}} Model info.
  */
-function parsePreprocessResult(stdout) {
-    const line = String(stdout || '').split(/\r?\n/).reverse().find((l) => l.startsWith(RESULT_MARKER));
-    if (!line) {
-        throw new Error('preprocess.py did not return a result line.');
+function toModelInfo(metrics) {
+    return { ...metrics, height_mm: metrics.z };
+}
+
+/**
+ * Turn an upload into a normalized, build-plate-ready STL with metrics.
+ * ZIP is unpacked, STEP/IGES is tessellated, meshes are loaded as they are. Geometry failures propagate
+ * (fail-fast, no fallback).
+ * @param {import('./geometry-worker').GeometryWorker} worker Geometry worker of this request.
+ * @param {string} inputFile Uploaded file including its extension.
+ * @param {{technology: 'FDM'|'SLA', autoOrient: boolean}} options Request options.
+ * @param {string[]} filesCleanupList Temporary file collector.
+ * @returns {Promise<{processableFile: string, modelInfo: ReturnType<typeof toModelInfo>}>} Prepared model.
+ */
+async function prepareModel(worker, inputFile, { technology, autoOrient }, filesCleanupList) {
+    let sourceFile = inputFile;
+    if (path.extname(sourceFile) === '.zip') {
+        sourceFile = await extractFirstSupportedFromZip(sourceFile, filesCleanupList);
     }
-    const data = JSON.parse(line.slice(RESULT_MARKER.length));
-    return { ...data, height_mm: data.z };
-}
 
-/**
- * Convert CAD inputs (.step/.stp/.igs/.iges) to STL. Non-CAD paths are returned unchanged.
- * @param {string} processableFile Source file path.
- * @param {string[]} filesCleanupList Temporary file collector.
- * @returns {Promise<string>} STL path (or original path for mesh formats).
- */
-async function convertCadToStl(processableFile, filesCleanupList) {
-    const currentExt = path.extname(processableFile).toLowerCase();
-    // EXTENSIONS.cad also lists .ply for upload grouping, but PLY is a mesh format handled by preprocess.py.
-    if (!CAD_CONVERTER_EXTENSIONS.has(currentExt)) return processableFile;
-    console.log('[INFO] Converting CAD to STL...');
-    const finalStlPath = processableFile + '.stl';
-    filesCleanupList.push(finalStlPath);
-    await runCommand(PYTHON_EXECUTABLE, ['cad2stl.py', processableFile, finalStlPath]);
-    return finalStlPath;
-}
+    const extension = path.extname(sourceFile);
+    if (extension === '.3mf') {
+        await assertSafeModelContainer(sourceFile);
+    }
+    if (EXTENSIONS.cad.includes(extension)) {
+        console.log('[INFO] Converting CAD to STL...');
+        const convertedFile = `${sourceFile}.stl`;
+        filesCleanupList.push(convertedFile);
+        await worker.run('convertCad', { input: sourceFile, output: convertedFile });
+        sourceFile = convertedFile;
+    }
 
-/**
- * Single Python pass: load (STL/OBJ/3MF/PLY), optional orientation, plate placement, STL export, stats.
- * Geometry failures propagate (fail-fast, no fallback).
- * @param {string} processableFile STL or mesh file path (post CAD conversion).
- * @param {'FDM'|'SLA'} technology Active technology.
- * @param {boolean} autoOrient Whether to run orientation optimization.
- * @param {string[]} filesCleanupList Temporary file collector.
- * @returns {Promise<{processableFile: string, modelInfo: {x: number, y: number, z: number, height_mm: number, volume_mm3: number, surface_area_mm2: number, is_watertight: boolean, triangle_count: number}}>} Prepared model.
- */
-async function preprocessModel(processableFile, technology, autoOrient, filesCleanupList) {
     console.log(`[INFO] Preprocessing model (${technology}, autoOrient=${autoOrient})...`);
-    const outputPath = `${processableFile}_pre_${Date.now()}.stl`;
-    filesCleanupList.push(outputPath);
-    const { stdout } = await runCommand(PYTHON_EXECUTABLE, [
-        'preprocess.py', 'preprocess', processableFile, outputPath,
-        '--technology', technology,
-        '--auto-orient', autoOrient ? '1' : '0'
-    ]);
-    return { processableFile: outputPath, modelInfo: parsePreprocessResult(stdout) };
+    const processableFile = `${sourceFile}_pre.stl`;
+    filesCleanupList.push(processableFile);
+    const metrics = await worker.run('preprocess', {
+        input: sourceFile,
+        output: processableFile,
+        technology,
+        autoOrient,
+        emptyIsUnknown: extension === '.stl'
+    });
+    return { processableFile, modelInfo: toModelInfo(metrics) };
+}
+
+/**
+ * Scale and rotate a prepared model.
+ * @param {import('./geometry-worker').GeometryWorker} worker Geometry worker of this request.
+ * @param {string} inputPath Prepared STL path.
+ * @param {{scale: {x: number, y: number, z: number}, rotationDeg: {x: number, y: number, z: number}}} plan Transform plan.
+ * @param {string[]} filesCleanupList Temporary file collector.
+ * @returns {Promise<{processableFile: string, modelInfo: ReturnType<typeof toModelInfo>}>} Transformed model.
+ */
+async function transformModel(worker, inputPath, { scale, rotationDeg }, filesCleanupList) {
+    const processableFile = `${inputPath}_scaled.stl`;
+    filesCleanupList.push(processableFile);
+    const metrics = await worker.run('transform', {
+        input: inputPath,
+        output: processableFile,
+        scale: [scale.x, scale.y, scale.z],
+        rotate: [rotationDeg.x, rotationDeg.y, rotationDeg.z]
+    });
+    return { processableFile, modelInfo: toModelInfo(metrics) };
 }
 
 /**
  * Render an isometric PNG preview of the final (oriented + transformed) STL.
  * A preview failure never fails the slice: it is logged and reported as null.
+ * @param {import('./geometry-worker').GeometryWorker} worker Geometry worker of this request.
  * @param {string} processableFile Final STL path that is sent to the slicer.
  * @param {string[]} filesCleanupList Temporary file collector.
  * @returns {Promise<{format: 'png', width: number, height: number, data_base64: string} | null>} Preview payload.
  */
-async function renderPreview(processableFile, filesCleanupList) {
-    const previewPath = `${processableFile}_preview_${Date.now()}.png`;
+async function renderPreview(worker, processableFile, filesCleanupList) {
+    const previewPath = `${processableFile}_preview.png`;
     filesCleanupList.push(previewPath);
     try {
-        const { stdout } = await runCommand(PYTHON_EXECUTABLE, ['preprocess.py', 'preview', processableFile, previewPath]);
-        const meta = parsePreprocessResult(stdout);
+        const { format, width, height } = await worker.run('preview', { input: processableFile, output: previewPath });
         const data = await fs.promises.readFile(previewPath);
-        return { format: 'png', width: meta.width, height: meta.height, data_base64: data.toString('base64') };
+        return { format, width, height, data_base64: data.toString('base64') };
     } catch (err) {
         console.warn(`[WARN] Preview rendering failed, continuing without preview: ${err.message}`);
         return null;
     }
 }
 
-module.exports = {
-    convertInputToStl,
-    tryOptimizeOrientation,
-    convertCadToStl,
-    preprocessModel,
-    parsePreprocessResult,
-    renderPreview
-};
+module.exports = { prepareModel, transformModel, renderPreview };

@@ -1,434 +1,67 @@
 /**
- * Thin slicing service orchestrator using decomposed slice modules.
+ * Slice pipeline orchestration shared by the synchronous endpoints and the async jobs.
  *
- * The pipeline is transport-agnostic: runSlicePipeline() resolves to `{status, body}`
- * for success and every error path. Synchronous HTTP handlers and async jobs share it.
+ * prepareSliceRequest() validates an upload, runSliceRequest() answers it from the result cache or
+ * through the queue. Both work with plain `{status, body}` results and know nothing about Express responses.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { OUTPUT_DIR } = require('../config/paths');
-const { getClientIp } = require('../utils/client-ip');
-const { enqueueSliceJob, toQueueErrorResponse } = require('./slice/queue');
-const { runCommand } = require('./slice/command');
-const { extractFirstSupportedFromZip } = require('./slice/zip');
-const { parseSliceOptions } = require('./slice/options');
-const { convertCadToStl, preprocessModel, renderPreview } = require('./slice/input-processing');
-const { parseOutputDetailed } = require('./slice/model-stats');
-const { resolveSlicerExecutable, buildSlicerCommandArgs } = require('./slice/engine');
-const { applyTransformAndValidateModel } = require('./slice/transform');
-const { handleProcessingError } = require('./slice/errors');
-const { buildSliceSuccessResponse } = require('./slice/response');
-const {
-    sliceResultCache,
-    hashFile,
-    buildCacheKey,
-    pickPricingOnlyFields
-} = require('./slice/result-cache');
+const { getClientKey } = require('../utils/client-ip');
+const { toLogValue } = require('../utils/logger');
 const metrics = require('./metrics.service');
-const {
-    isSupportedInputExtension,
-    getSupportedInputExtensionsText,
-    buildOutputFilename,
-    createIsolatedOutputDir,
-    resolveSingleOutputFile,
-    alignOrcaOutputFileName,
-    cleanupFiles
-} = require('./slice/common');
-const {
-    resolveBuildVolumeLimits,
-    createRuntimeSlicerProfile,
-    resolveProfileSelection,
-    logEngineProfileSelection,
-    finalizeEngineMetadata,
-    resolvePrusaBedCenter,
-    resolveOrcaFilamentConfigPath,
-    resolveMaterialOverlayPath,
-    resolvePrinterProfilePrefix
-} = require('./slice/profiles');
+const { runCommand } = require('./slice/command');
+const { buildOutputFilename, cleanupFiles } = require('./slice/common');
+const { ENGINES } = require('./slice/engine');
+const { RequestError, toErrorResult } = require('./slice/errors');
+const { geometryWorkers } = require('./slice/geometry-worker');
+const { prepareModel, renderPreview } = require('./slice/input-processing');
+const { parseOutputDetailed } = require('./slice/model-stats');
+const { parseSliceOptions } = require('./slice/options');
+const { enqueueSliceJob, toQueueErrorResponse } = require('./slice/queue');
+const { buildSliceSuccessResponse } = require('./slice/response');
+const { sliceResultCache, hashFile, buildCacheKey, pickPricingOnlyFields } = require('./slice/result-cache');
+const { applyTransformAndValidateModel } = require('./slice/transform');
 
 /**
- * Internal control-flow signal carrying a ready-made `{status, body}` result.
+ * @typedef {{status: number, body: Record<string, unknown>}} SliceResult
+ * @typedef {typeof ENGINES.prusa | typeof ENGINES.orca} SliceEngine
+ * @typedef {object} SliceRequest
+ * @property {SliceEngine} engine Slicer engine.
+ * @property {import('multer').File} file Uploaded file.
+ * @property {object} options Validated slice options.
+ * @property {import('./slice/engine').SliceProfiles} profiles Selected profile files.
+ * @property {string | null} cacheKey Result cache key, null when not cacheable.
  */
-class PipelineAbort extends Error {
-    /**
-     * @param {number} status HTTP-equivalent status.
-     * @param {Record<string, unknown>} body Response body.
-     */
-    constructor(status, body) {
-        super('Pipeline aborted with response.');
-        this.status = status;
-        this.body = body;
-    }
-}
 
 /**
- * Minimal response adapter capturing status/body from helpers that expect an Express response.
- * @returns {{status: (code: number) => object, json: (body: object) => object, getResult: () => {status: number, body: object} | null}} Capturing adapter.
+ * Multipart fields may arrive repeated or nested; options are always single text values.
+ * @param {Record<string, unknown> | undefined} body Parsed multipart body.
+ * @returns {Record<string, string>} First text value of every field.
  */
-function createCapturingResponse() {
-    let statusCode = 200;
-    let captured = null;
-    const adapter = {
-        status(code) {
-            statusCode = code;
-            return adapter;
-        },
-        json(body) {
-            captured = { status: statusCode, body };
-            return adapter;
-        },
-        getResult() {
-            return captured;
-        }
-    };
-    return adapter;
-}
-
-/**
- * Map queue-layer errors to a `{status, body}` result.
- * @param {Error} err Queue error.
- * @returns {{status: number, body: Record<string, unknown>}} Result.
- */
-function toQueueErrorResult(err) {
-    const queueErrorResponse = toQueueErrorResponse(err);
-    if (queueErrorResponse) {
-        return { status: queueErrorResponse.status, body: queueErrorResponse.body };
-    }
-
-    return {
-        status: 500,
-        body: {
-            success: false,
-            error: 'Queue processing failed.',
-            errorCode: 'QUEUE_INTERNAL_ERROR'
-        }
-    };
-}
-
-/**
- * Write a pipeline result to an Express response.
- * @param {import('express').Response} res Express response.
- * @param {{status: number, body: object}} result Result.
- * @returns {import('express').Response} Response.
- */
-function sendResult(res, result) {
-    return res.status(result.status).json(result.body);
-}
-
-/**
- * Locate uploaded multipart input by expected field name.
- * @param {import('express').Request} req Express request.
- * @returns {import('multer').File | null} Uploaded file descriptor when present.
- */
-function findUploadedModelFile(req) {
-    return req.file?.fieldname === 'choosenFile' ? req.file : null;
-}
-
-/**
- * Rename uploaded temporary file to include original extension.
- * @param {string} inputFile Uploaded temp file path.
- * @param {string} originalExt Original extension including dot.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {string} Renamed file path.
- */
-function appendOriginalExtensionToUpload(inputFile, originalExt, filesCleanupList) {
-    const tempFileWithExt = inputFile + originalExt;
-    fs.renameSync(inputFile, tempFileWithExt);
-    filesCleanupList.push(tempFileWithExt);
-    return tempFileWithExt;
-}
-
-/**
- * Execute input preprocessing pipeline until a slicer-ready file is available.
- * @param {string} inputFile Input file path with original extension.
- * @param {'FDM'|'SLA'} technology Requested technology.
- * @param {boolean} autoOrient Whether automatic orientation optimization runs.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {Promise<{processableFile: string, originalModelInfo: {x: number, y: number, z: number, height_mm: number, volume_mm3?: number}}>} Preprocessing result.
- */
-async function prepareProcessableModel(inputFile, technology, autoOrient, filesCleanupList) {
-    let sourceFile = inputFile;
-    if (path.extname(sourceFile).toLowerCase() === '.zip') {
-        sourceFile = await extractFirstSupportedFromZip(inputFile, filesCleanupList);
-    }
-
-    sourceFile = await convertCadToStl(sourceFile, filesCleanupList);
-    const { processableFile, modelInfo } = await preprocessModel(sourceFile, technology, autoOrient, filesCleanupList);
-    return {
-        processableFile,
-        originalModelInfo: modelInfo
-    };
-}
-
-/**
- * Cheap, synchronous request validation (upload presence, extension, option parsing).
- * Cleans the uploaded temp file when validation fails.
- * @param {{file: import('multer').File | null, body: Record<string, unknown>}} submission Request payload.
- * @param {{forcedTechnology?: 'FDM'|'SLA'|null, engine?: 'prusa'|'orca'}} [engineOptions] Pipeline mode options.
- * @returns {{result: {status: number, body: object} | null, options?: object, originalExt?: string}} Failure result or parsed options.
- */
-function validateSliceRequest(submission, engineOptions = {}) {
-    const { forcedTechnology = null, engine = 'prusa' } = engineOptions;
-    const { file, body } = submission;
-
-    if (!file) {
-        return {
-            result: {
-                status: 400,
-                body: {
-                    success: false,
-                    error: 'No file uploaded (use key "choosenFile")',
-                    errorCode: 'NO_FILE_UPLOADED'
-                }
-            }
-        };
-    }
-
-    const originalExt = path.extname(file.originalname).toLowerCase();
-    if (!isSupportedInputExtension(originalExt)) {
-        cleanupFiles([file.path]);
-        return {
-            result: {
-                status: 400,
-                body: {
-                    success: false,
-                    error: `Unsupported file format. Supported file extensions: ${getSupportedInputExtensionsText()}`,
-                    errorCode: 'UNSUPPORTED_FILE_FORMAT'
-                }
-            }
-        };
-    }
-
-    const parsedRequest = parseSliceOptions(body, forcedTechnology, engine);
-    if (!parsedRequest.isValid) {
-        cleanupFiles([file.path]);
-        return { result: { status: 400, body: parsedRequest.response } };
-    }
-
-    return { result: null, options: parsedRequest.options, originalExt };
-}
-
-/**
- * Resolve deterministic output targets for current slicing request.
- * @param {'prusa'|'orca'} engine Active slicer engine.
- * @param {string} originalName Original uploaded filename.
- * @param {'FDM'|'SLA'} technology Requested technology.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {{outputPath: string, orcaOutputDir: string | null, slicerOutputPath: string}} Output path mapping.
- */
-function resolveSliceOutputTargets(engine, originalName, technology, filesCleanupList) {
-    const outputFilename = buildOutputFilename(originalName, technology);
-    const outputPath = path.join(OUTPUT_DIR, outputFilename);
-    const orcaOutputDir = engine === 'orca' ? createIsolatedOutputDir(OUTPUT_DIR) : null;
-    if (orcaOutputDir) {
-        filesCleanupList.push(orcaOutputDir);
-    }
-
-    const slicerOutputPath = engine === 'orca'
-        ? path.join(orcaOutputDir, outputFilename)
-        : outputPath;
-
-    return {
-        outputPath,
-        orcaOutputDir,
-        slicerOutputPath
-    };
-}
-
-/**
- * Resolve profile files; throws PipelineAbort when profile selection is invalid.
- * @param {'prusa'|'orca'} engine Active slicer engine.
- * @param {'FDM'|'SLA'} technology Requested technology.
- * @param {number} layerHeight Requested layer height.
- * @param {{orcaMachineProfile?: string, processProfile?: string, prusaProfile?: string}} profileOverrides Optional profile overrides.
- * @returns {{baseConfigFile: string, orcaMachineConfigFile: string | null}} Profile resolution result.
- */
-function resolveProfilesOrAbort(engine, technology, layerHeight, profileOverrides) {
-    const profileSelection = resolveProfileSelection(engine, technology, layerHeight, profileOverrides);
-    if (!profileSelection.isValid) {
-        throw new PipelineAbort(profileSelection.status, profileSelection.response);
-    }
-
-    return {
-        baseConfigFile: profileSelection.baseConfigFile,
-        orcaMachineConfigFile: profileSelection.orcaMachineConfigFile
-    };
-}
-
-/**
- * Apply transform pipeline; throws PipelineAbort when the transformed model is invalid/out of bounds.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @param {string} processableFile Current processable model path.
- * @param {{x: number, y: number, z: number, height_mm: number}} originalModelInfo Source model dimensions.
- * @param {object} transformOptions Transform options.
- * @param {object} buildVolumeLimits Build volume limits.
- * @returns {Promise<{processableFile: string, transformPlan: object, effectiveModelInfo: {height_mm: number}, modelBoundsValidation: object}>} Model preparation result.
- */
-async function prepareModelForSlicingOrAbort(
-    filesCleanupList,
-    processableFile,
-    originalModelInfo,
-    transformOptions,
-    buildVolumeLimits
-) {
-    const modelPreparation = await applyTransformAndValidateModel(
-        processableFile,
-        originalModelInfo,
-        transformOptions,
-        buildVolumeLimits,
-        filesCleanupList
+function readTextFields(body) {
+    return Object.fromEntries(
+        Object.entries(body || {})
+            .map(([name, value]) => [name, Array.isArray(value) ? value[0] : value])
+            .filter(([, value]) => typeof value === 'string')
     );
-
-    if (!modelPreparation.isValid) {
-        throw new PipelineAbort(modelPreparation.status, modelPreparation.response);
-    }
-
-    return {
-        processableFile: modelPreparation.processableFile,
-        transformPlan: modelPreparation.transformPlan,
-        effectiveModelInfo: modelPreparation.effectiveModelInfo,
-        modelBoundsValidation: modelPreparation.modelBoundsValidation
-    };
 }
 
 /**
- * Execute slicer command and parse output stats.
- * @param {{
- * engine: 'prusa'|'orca',
- * technology: 'FDM'|'SLA',
- * layerHeight: number,
- * infillPercentage: string,
- * baseConfigFile: string,
- * orcaMachineConfigFile: string | null,
- * slicerOutputPath: string,
- * outputPath: string,
- * orcaOutputDir: string | null,
- * processableFile: string,
- * filesCleanupList: string[],
- * effectiveModelInfo: {height_mm: number}
- * }} context Slicer execution context.
- * @returns {Promise<{stats: object}>} Parsed stats.
+ * Compute the result cache key of a request.
+ * @param {Omit<SliceRequest, 'cacheKey'>} request Request without key.
+ * @returns {Promise<string | null>} Cache key or null when caching is not possible.
  */
-async function runSlicerAndParseStats(context) {
-    const {
-        engine,
-        technology,
-        layerHeight,
-        infillPercentage,
-        material,
-        baseConfigFile,
-        orcaMachineConfigFile,
-        slicerOutputPath,
-        outputPath,
-        orcaOutputDir,
-        processableFile,
-        filesCleanupList,
-        effectiveModelInfo
-    } = context;
-
-    const runtimeConfigFile = createRuntimeSlicerProfile(
-        engine,
-        baseConfigFile,
-        technology,
-        layerHeight,
-        infillPercentage,
-        filesCleanupList,
-        material
-    );
-
-    logEngineProfileSelection(engine, orcaMachineConfigFile, baseConfigFile, infillPercentage, layerHeight);
-
-    const prusaBedCenter = engine === 'prusa' ? resolvePrusaBedCenter(baseConfigFile) : null;
-    const orcaFilamentConfigFile = engine === 'orca' ? resolveOrcaFilamentConfigPath(material) : null;
-    const slicerArgs = buildSlicerCommandArgs(
-        technology,
-        runtimeConfigFile,
-        slicerOutputPath,
-        infillPercentage,
-        engine,
-        orcaMachineConfigFile,
-        prusaBedCenter,
-        orcaFilamentConfigFile
-    );
-
-    const slicerExecutable = resolveSlicerExecutable(engine);
-    await runCommand(slicerExecutable, [...slicerArgs, processableFile]);
-
-    const effectiveOutputPath = engine === 'orca'
-        ? alignOrcaOutputFileName(resolveSingleOutputFile(orcaOutputDir, '.gcode'), outputPath)
-        : outputPath;
-
-    finalizeEngineMetadata(engine, orcaOutputDir || OUTPUT_DIR);
-
-    const stats = await parseOutputDetailed(
-        effectiveOutputPath,
-        technology,
-        layerHeight,
-        effectiveModelInfo.height_mm,
-        engine
-    );
-
-    return { stats };
-}
-
-/**
- * Assemble the full response-builder context from cacheable artifacts plus per-request pricing-only fields.
- * WIRING (response agent): pricing-only fields such as `quantity` flow in via pickPricingOnlyFields(options),
- * so cached artifacts never carry them and price is always recomputed on a cache hit.
- * @param {object} artifacts Cacheable slicing artifacts (no pricing-only fields).
- * @param {object} options Parsed request options.
- * @returns {object} buildSliceSuccessResponse context.
- */
-function buildResponseContext(artifacts, options) {
-    return { ...artifacts, ...pickPricingOnlyFields(options) };
-}
-
-/**
- * Compute the result-cache key for a request, or null when caching is not applicable.
- * Profile files are resolved early (cheap) so their mtime/size participate in the key.
- * @param {string | null} fileHash SHA-256 of uploaded bytes.
- * @param {'prusa'|'orca'} engine Active engine.
- * @param {object} options Parsed request options.
- * @returns {string | null} Cache key.
- */
-function computeCacheKey(fileHash, engine, options) {
-    if (!sliceResultCache.isEnabled() || !fileHash) return null;
-
-    const selection = resolveProfileSelection(
-        engine,
-        options.technology,
-        options.layerHeight,
-        options.profileOverrides
-    );
-    if (!selection.isValid) return null;
-
-    const materialProfileFile = engine === 'orca'
-        ? resolveOrcaFilamentConfigPath(options.material)
-        : resolveMaterialOverlayPath(
-            engine,
-            options.technology,
-            options.material,
-            options.layerHeight,
-            resolvePrinterProfilePrefix(selection.baseConfigFile)
-        );
-    return buildCacheKey({
-        fileHash,
-        engine,
-        options,
-        profileFiles: [selection.baseConfigFile, selection.orcaMachineConfigFile, materialProfileFile]
-    });
-}
-
-/**
- * Hash an uploaded file before enqueueing (null when caching is disabled or hashing fails).
- * @param {import('multer').File | null} file Uploaded file.
- * @returns {Promise<string | null>} Hex digest.
- */
-async function hashUploadIfCacheEnabled(file) {
-    if (!file || !sliceResultCache.isEnabled()) return null;
+async function computeCacheKey({ engine, file, options, profiles }) {
+    if (!sliceResultCache.isEnabled()) return null;
     try {
-        return await hashFile(file.path);
+        return buildCacheKey({
+            fileHash: await hashFile(file.path),
+            engine: engine.key,
+            options,
+            profileFiles: [profiles.baseConfigFile, profiles.machineConfigFile, profiles.materialConfigFile]
+        });
     } catch (err) {
         console.warn(`[CACHE] Could not hash upload: ${err.message}`);
         return null;
@@ -436,248 +69,233 @@ async function hashUploadIfCacheEnabled(file) {
 }
 
 /**
- * Run the heavy slicing stages for a validated request.
- * @param {object} state Request state.
- * @returns {Promise<{status: number, body: object}>} Result.
+ * Validate an upload request. The uploaded file is removed when the request is rejected.
+ * @param {import('express').Request} req Express request after the upload middleware.
+ * @param {SliceEngine} engine Slicer engine.
+ * @returns {Promise<SliceRequest>} Validated request.
+ * @throws {RequestError} When the request is invalid.
  */
-async function executeSlicing(state) {
-    const { file, options, originalExt, engine, cacheKey } = state;
-    const { layerHeight, infillPercentage, technology, transformOptions, profileOverrides } = options;
-    const originalName = file.originalname;
-    const filesCleanupList = state.filesCleanupList;
-
-    let inputFile = file.path;
+async function prepareSliceRequest(req, engine) {
+    const { file } = req;
     try {
-        inputFile = appendOriginalExtensionToUpload(inputFile, originalExt, filesCleanupList);
-        state.inputFile = inputFile;
-
-        const { processableFile: preparedFile, originalModelInfo } = await prepareProcessableModel(
-            inputFile,
-            technology,
-            options.autoOrient !== false,
-            filesCleanupList
-        );
-
-        const { outputPath, orcaOutputDir, slicerOutputPath } = resolveSliceOutputTargets(
-            engine,
-            originalName,
-            technology,
-            filesCleanupList
-        );
-
-        const { baseConfigFile, orcaMachineConfigFile } = resolveProfilesOrAbort(
-            engine,
-            technology,
-            layerHeight,
-            profileOverrides
-        );
-
-        const buildVolumeLimits = resolveBuildVolumeLimits(engine, technology, baseConfigFile, orcaMachineConfigFile);
-        const modelPreparation = await prepareModelForSlicingOrAbort(
-            filesCleanupList,
-            preparedFile,
-            originalModelInfo,
-            transformOptions,
-            buildVolumeLimits
-        );
-
-        const { transformPlan, effectiveModelInfo, modelBoundsValidation } = modelPreparation;
-
-        const preview = options.includePreview
-            ? await renderPreview(modelPreparation.processableFile, filesCleanupList)
-            : null;
-
-        const { stats } = await runSlicerAndParseStats({
-            engine,
-            technology,
-            layerHeight,
-            infillPercentage,
-            material: options.material,
-            baseConfigFile,
-            orcaMachineConfigFile,
-            slicerOutputPath,
-            outputPath,
-            orcaOutputDir,
-            processableFile: modelPreparation.processableFile,
-            filesCleanupList,
-            effectiveModelInfo
-        });
-
-        const artifacts = {
-            engine,
-            technology,
-            material: options.material,
-            infillPercentage,
-            orcaMachineConfigFile,
-            baseConfigFile,
-            transformOptions,
-            transformPlan,
-            originalModelInfo,
-            modelGeometry: effectiveModelInfo,
-            modelBoundsValidation,
-            buildVolumeLimits,
-            stats,
-            preview
-        };
-
-        const body ={ ...buildSliceSuccessResponse(buildResponseContext(artifacts, options)), cache_hit: false };
-
-        if (cacheKey) {
-            sliceResultCache.set(cacheKey, artifacts);
+        if (!file) {
+            throw new RequestError(400, 'NO_FILE_UPLOADED', 'No file uploaded (use key "choosenFile")');
+        }
+        const parsed = parseSliceOptions(readTextFields(req.body), engine.forcedTechnology, engine.key);
+        if (!parsed.isValid) {
+            const { success, error, errorCode, ...details } = parsed.response;
+            throw new RequestError(400, errorCode, error, details);
         }
 
-        cleanupFiles(filesCleanupList);
-        return { status: 200, body };
+        const request = { engine, file, options: parsed.options, profiles: engine.resolveProfiles(parsed.options) };
+        return { ...request, cacheKey: await computeCacheKey(request) };
     } catch (err) {
-        if (err instanceof PipelineAbort) {
-            cleanupFiles(filesCleanupList);
-            return { status: err.status, body: err.body };
-        }
-
-        const capture = createCapturingResponse();
-        handleProcessingError(err, capture, filesCleanupList, state.inputFile, getSupportedInputExtensionsText);
-        return capture.getResult() || toQueueErrorResult(err);
-    }
-}
-
-/**
- * Execute full slicing pipeline for one request. Never throws; always resolves `{status, body}`.
- * @param {{file: import('multer').File | null, body: Record<string, unknown>, fileHash?: string | null}} submission Request payload.
- * @param {{forcedTechnology?: 'FDM'|'SLA'|null, engine?: 'prusa'|'orca'}} [engineOptions] Pipeline mode options.
- * @returns {Promise<{status: number, body: object}>} Pipeline result.
- */
-async function runSlicePipeline(submission, engineOptions = {}) {
-    const { engine = 'prusa' } = engineOptions;
-    const startedAt = Date.now();
-
-    const validation = validateSliceRequest(submission, engineOptions);
-    if (validation.result) {
-        metrics.recordSliceResult({
-            engine,
-            technology: null,
-            outcome: 'error',
-            errorCode: validation.result.body?.errorCode
-        });
-        return validation.result;
-    }
-
-    const { options, originalExt } = validation;
-    const { file } = submission;
-    console.log(`[INFO] Request: ${file.originalname} | Tech: ${options.technology} | Mat: ${options.material}`);
-
-    const cacheKey = computeCacheKey(submission.fileHash || null, engine, options);
-    if (cacheKey) {
-        const cached = sliceResultCache.get(cacheKey);
-        metrics.recordCacheLookup(Boolean(cached));
-        if (cached) {
-            cleanupFiles([file.path]);
-            metrics.recordSliceResult({ engine, technology: options.technology, outcome: 'cache_hit' });
-            return {
-                status: 200,
-                body: { ...buildSliceSuccessResponse(buildResponseContext(cached, options)), cache_hit: true }
-            };
-        }
-    }
-
-    const result = await executeSlicing({
-        file,
-        options,
-        originalExt,
-        engine,
-        cacheKey,
-        inputFile: file.path,
-        filesCleanupList: []
-    });
-
-    metrics.observeSliceDuration((Date.now() - startedAt) / 1000);
-    metrics.recordSliceResult({
-        engine,
-        technology: options.technology,
-        outcome: result.status === 200 ? 'success' : 'error',
-        errorCode: result.body?.errorCode
-    });
-    return result;
-}
-
-/**
- * Enqueue a pipeline run for a client. Cleans the uploaded temp file when the job never started
- * (e.g. queue wait timeout). Rejects with queue-domain errors.
- * @param {{file: import('multer').File | null, body: Record<string, unknown>, fileHash?: string | null}} submission Request payload.
- * @param {{forcedTechnology?: 'FDM'|'SLA'|null, engine?: 'prusa'|'orca'}} engineOptions Pipeline mode options.
- * @param {string} queueKey Per-client queue key.
- * @param {{onStart?: () => void}} [hooks] Lifecycle hooks.
- * @returns {Promise<{status: number, body: object}>} Pipeline result.
- */
-async function enqueueSlicePipeline(submission, engineOptions, queueKey, hooks = {}) {
-    let started = false;
-    try {
-        return await enqueueSliceJob(() => {
-            started = true;
-            if (hooks.onStart) hooks.onStart();
-            return runSlicePipeline(submission, engineOptions);
-        }, { queueKey });
-    } catch (err) {
-        const queueResponse = toQueueErrorResponse(err);
-        if (queueResponse) {
-            metrics.recordQueueRejection(queueResponse.body.errorCode, 'enqueue');
-        }
-        if (!started && submission.file) {
-            cleanupFiles([submission.file.path]);
-        }
+        if (file) cleanupFiles([file.path]);
+        metrics.recordSliceResult({ engine: engine.key, outcome: 'error', errorCode: err.body?.errorCode });
         throw err;
     }
 }
 
 /**
- * Build the engine options for each public engine.
- * @type {Record<'prusa'|'orca', {forcedTechnology: 'FDM'|null, engine: 'prusa'|'orca'}>}
+ * Run the slicer on a print-ready model and read the statistics of its output.
+ * @param {SliceRequest} request Slice request.
+ * @param {{processableFile: string, modelInfo: {height_mm: number}}} model Print-ready model.
+ * @param {string} outputPath Final artifact path.
+ * @param {string[]} filesCleanupList Temporary file collector.
+ * @returns {Promise<object>} Print statistics.
  */
-const ENGINE_OPTIONS = Object.freeze({
-    prusa: Object.freeze({ forcedTechnology: null, engine: 'prusa' }),
-    orca: Object.freeze({ forcedTechnology: 'FDM', engine: 'orca' })
-});
+async function sliceModel({ engine, options, profiles, file }, model, outputPath, filesCleanupList) {
+    const run = engine.prepareRun({ options, profiles, tempBase: file.path, outputPath, filesCleanupList });
 
-/**
- * Build the submission payload from a request (hashes upload when cache is enabled).
- * @param {import('express').Request} req Express request.
- * @returns {Promise<{file: import('multer').File | null, body: Record<string, unknown>, fileHash: string | null}>} Submission.
- */
-async function buildSubmission(req) {
-    const file = findUploadedModelFile(req);
-    const fileHash = file && isSupportedInputExtension(path.extname(file.originalname).toLowerCase())
-        ? await hashUploadIfCacheEnabled(file)
-        : null;
-    return { file, body: req.body || {}, fileHash };
+    const profileNames = Object.values(engine.describeProfiles(profiles)).join(' + ');
+    console.log(`[INFO] Slicing with ${profileNames} (layer=${options.layerHeight}, infill=${options.infillPercentage})...`);
+    await runCommand(engine.executable, [...run.args, model.processableFile]);
+    run.collectOutput();
+
+    return parseOutputDetailed(outputPath, options.technology, options.layerHeight, model.modelInfo.height_mm, engine.key);
 }
 
 /**
- * Create a queue-aware synchronous Express handler for an engine.
- * @param {'prusa'|'orca'} engineKey Engine key.
- * @returns {(req: import('express').Request, res: import('express').Response) => Promise<import('express').Response | void>} Handler.
+ * Run every processing stage of a request.
+ * @param {SliceRequest} request Slice request.
+ * @param {string} outputPath Final artifact path.
+ * @param {string[]} filesCleanupList Temporary file collector.
+ * @returns {Promise<object>} Cacheable slicing artifacts (no pricing-only fields).
  */
-function createSyncSliceHandler(engineKey) {
-    return async function handleSlice(req, res) {
-        try {
-            const submission = await buildSubmission(req);
-            const result = await enqueueSlicePipeline(submission, ENGINE_OPTIONS[engineKey], getClientIp(req));
-            return sendResult(res, result);
-        } catch (err) {
-            return sendResult(res, toQueueErrorResult(err));
-        }
+async function produceArtifacts(request, outputPath, filesCleanupList) {
+    const { engine, file, options, profiles } = request;
+    const inputFile = file.path + path.extname(file.originalname).toLowerCase();
+    fs.renameSync(file.path, inputFile);
+    filesCleanupList.push(inputFile);
+
+    const worker = geometryWorkers.acquire();
+    try {
+        const source = await prepareModel(worker, inputFile, options, filesCleanupList);
+        const buildVolumeLimits = engine.resolveBuildVolumeLimits(profiles, options.technology);
+        const model = await applyTransformAndValidateModel(
+            worker, source, options.transformOptions, buildVolumeLimits, filesCleanupList
+        );
+
+        // The preview only reads the final model, so it can be rendered while the slicer is running.
+        const previewTask = options.includePreview
+            ? renderPreview(worker, model.processableFile, filesCleanupList)
+            : Promise.resolve(null);
+        const [stats, preview] = await Promise.all([
+            sliceModel(request, model, outputPath, filesCleanupList),
+            previewTask.finally(() => geometryWorkers.release(worker))
+        ]);
+
+        return {
+            engine: engine.key,
+            technology: options.technology,
+            material: options.material,
+            infillPercentage: options.infillPercentage,
+            profiles: engine.describeProfiles(profiles),
+            transformOptions: options.transformOptions,
+            transformPlan: model.transformPlan,
+            originalModelInfo: source.modelInfo,
+            modelGeometry: model.modelInfo,
+            modelBoundsValidation: model.modelBoundsValidation,
+            buildVolumeLimits,
+            stats,
+            preview
+        };
+    } finally {
+        geometryWorkers.release(worker);
+    }
+}
+
+/**
+ * Build the success result. Prices are always computed from the current pricing and quantity.
+ * @param {object} artifacts Slicing artifacts.
+ * @param {object} options Request options.
+ * @param {boolean} cacheHit Whether the artifacts came from the result cache.
+ * @returns {SliceResult} HTTP-equivalent result.
+ */
+function toSuccessResult(artifacts, options, cacheHit) {
+    const body = buildSliceSuccessResponse({ ...artifacts, ...pickPricingOnlyFields(options) });
+    return { status: 200, body: { ...body, cache_hit: cacheHit } };
+}
+
+/**
+ * Answer a request from the result cache.
+ * @param {SliceRequest} request Slice request.
+ * @returns {SliceResult | null} Result or null on a miss.
+ */
+function findCachedResult({ engine, file, options, cacheKey }) {
+    const artifacts = sliceResultCache.get(cacheKey);
+    if (!artifacts) return null;
+
+    cleanupFiles([file.path]);
+    metrics.recordCacheLookup(true);
+    metrics.recordSliceResult({ engine: engine.key, technology: options.technology, outcome: 'cache_hit' });
+    return toSuccessResult(artifacts, options, true);
+}
+
+/**
+ * Slice a request that owns a queue slot. Never throws.
+ * @param {SliceRequest} request Slice request.
+ * @returns {Promise<SliceResult>} HTTP-equivalent result.
+ */
+async function executeSliceRequest(request) {
+    // An identical request may have finished while this one was waiting in the queue.
+    const cached = findCachedResult(request);
+    if (cached) return cached;
+    if (request.cacheKey) metrics.recordCacheLookup(false);
+
+    const { engine, file, options, cacheKey } = request;
+    const startedAt = Date.now();
+    const outputPath = path.join(OUTPUT_DIR, buildOutputFilename(file.originalname, options.technology));
+    const filesCleanupList = [file.path];
+    console.log(`[INFO] Request: ${toLogValue(file.originalname)} | Tech: ${options.technology} | Mat: ${toLogValue(options.material)}`);
+
+    let result;
+    try {
+        const artifacts = await produceArtifacts(request, outputPath, filesCleanupList);
+        result = toSuccessResult(artifacts, options, false);
+        sliceResultCache.set(cacheKey, artifacts);
+    } catch (err) {
+        // A failed slicer may leave a truncated artifact behind.
+        filesCleanupList.push(outputPath);
+        const { status, body } = toErrorResult(err, file.path);
+        result = { status, body };
+    }
+    cleanupFiles(filesCleanupList);
+
+    metrics.observeSliceDuration((Date.now() - startedAt) / 1000);
+    metrics.recordSliceResult({
+        engine: engine.key,
+        technology: options.technology,
+        outcome: result.status === 200 ? 'success' : 'error',
+        errorCode: result.body.errorCode
+    });
+    return result;
+}
+
+/**
+ * Answer a validated request: from the cache immediately, otherwise through the slice queue.
+ * @param {SliceRequest} request Slice request.
+ * @param {string} queueKey Per-client queue key.
+ * @param {{onStart?: () => void}} [hooks] Lifecycle hooks.
+ * @returns {Promise<SliceResult>} HTTP-equivalent result; rejects with queue-domain errors.
+ */
+async function runSliceRequest(request, queueKey, { onStart } = {}) {
+    const cached = findCachedResult(request);
+    if (cached) return cached;
+
+    try {
+        return await enqueueSliceJob(() => {
+            onStart?.();
+            return executeSliceRequest(request);
+        }, { queueKey });
+    } catch (err) {
+        cleanupFiles([request.file.path]);
+        const queueResponse = toQueueErrorResponse(err);
+        if (queueResponse) metrics.recordQueueRejection(queueResponse.body.errorCode, 'enqueue');
+        throw err;
+    }
+}
+
+/**
+ * Convert a validation or queue failure into a result.
+ * @param {Error} err Failure raised before the slicing itself.
+ * @returns {SliceResult} HTTP-equivalent result.
+ */
+function toSubmissionErrorResult(err) {
+    if (err instanceof RequestError) return { status: err.status, body: err.body };
+
+    const queueResponse = toQueueErrorResponse(err);
+    if (queueResponse) return queueResponse;
+
+    console.error('[ERROR] Slice request failed before processing:', err);
+    return {
+        status: 500,
+        body: { success: false, error: 'Queue processing failed.', errorCode: 'QUEUE_INTERNAL_ERROR' }
     };
 }
 
-const handleSlicePrusa = createSyncSliceHandler('prusa');
-const handleSliceOrca = createSyncSliceHandler('orca');
+/**
+ * Create the synchronous Express handler of an engine.
+ * @param {SliceEngine} engine Slicer engine.
+ * @returns {import('express').RequestHandler} Handler.
+ */
+function createSyncSliceHandler(engine) {
+    return async function handleSlice(req, res) {
+        let result;
+        try {
+            const request = await prepareSliceRequest(req, engine);
+            result = await runSliceRequest(request, getClientKey(req));
+        } catch (err) {
+            result = toSubmissionErrorResult(err);
+        }
+        return res.status(result.status).json(result.body);
+    };
+}
 
 module.exports = {
-    handleSlicePrusa,
-    handleSliceOrca,
-    runSlicePipeline,
-    enqueueSlicePipeline,
-    validateSliceRequest,
-    buildSubmission,
-    toQueueErrorResult,
-    sendResult,
-    ENGINE_OPTIONS
+    handleSlicePrusa: createSyncSliceHandler(ENGINES.prusa),
+    handleSliceOrca: createSyncSliceHandler(ENGINES.orca),
+    prepareSliceRequest,
+    runSliceRequest,
+    toSubmissionErrorResult
 };

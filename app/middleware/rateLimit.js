@@ -3,18 +3,8 @@
  */
 
 const { DEFAULTS } = require('../config/constants');
-const { getClientIp } = require('../utils/client-ip');
-
-/**
- * Parse positive integer values from environment or user input with fallback.
- * @param {string | number | undefined} value Raw input value.
- * @param {number} fallback Value used when parsing fails.
- * @returns {number} A positive integer.
- */
-function parsePositiveInt(value, fallback) {
-    const parsed = Number.parseInt(value, 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
+const { getClientKey } = require('../utils/client-ip');
+const { parsePositiveInt } = require('../utils/env');
 
 /**
  * Build standardized 429 response payload used by rate-limit middleware.
@@ -52,14 +42,18 @@ class FixedWindowRateLimiter {
      */
     startCleanup() {
         const cleanupIntervalMs = Math.max(this.windowMs * 2, 60_000);
-        setInterval(() => {
-            const now = Date.now();
-            for (const [ip, bucket] of this.buckets) {
-                if (now > bucket.resetAt) {
-                    this.buckets.delete(ip);
-                }
-            }
-        }, cleanupIntervalMs).unref();
+        setInterval(() => this.prune(Date.now()), cleanupIntervalMs).unref();
+    }
+
+    /**
+     * Remove expired buckets.
+     * @param {number} now Current timestamp in milliseconds.
+     * @returns {void}
+     */
+    prune(now) {
+        for (const [key, bucket] of this.buckets) {
+            if (now > bucket.resetAt) this.buckets.delete(key);
+        }
     }
 
     /**
@@ -112,23 +106,24 @@ class TokenBucketRateLimiter {
     }
 
     /**
-     * Periodically remove idle and fully recovered token buckets.
+     * Periodically remove recovered token buckets.
      * @returns {void}
      */
     startCleanup() {
         const cleanupIntervalMs = Math.max(this.windowMs * 2, 60_000);
-        setInterval(() => {
-            const now = Date.now();
-            const staleThresholdMs = cleanupIntervalMs * 2;
+        setInterval(() => this.prune(Date.now()), cleanupIntervalMs).unref();
+    }
 
-            for (const [ip, bucket] of this.buckets) {
-                const isIdle = now - bucket.lastSeenAt > staleThresholdMs;
-                const isRecovered = bucket.tokens >= this.burstCapacity && bucket.blockedUntil <= now;
-                if (isIdle && isRecovered) {
-                    this.buckets.delete(ip);
-                }
-            }
-        }, cleanupIntervalMs).unref();
+    /**
+     * Remove buckets that would be full again by now: they carry no more information than a new one.
+     * @param {number} now Current timestamp in milliseconds.
+     * @returns {void}
+     */
+    prune(now) {
+        for (const [key, bucket] of this.buckets) {
+            const tokens = bucket.tokens + (now - bucket.lastRefillAt) * this.refillRatePerMs;
+            if (tokens >= this.burstCapacity && bucket.blockedUntil <= now) this.buckets.delete(key);
+        }
     }
 
     /**
@@ -141,7 +136,6 @@ class TokenBucketRateLimiter {
         const current = this.buckets.get(key) || {
             tokens: this.burstCapacity,
             lastRefillAt: now,
-            lastSeenAt: now,
             blockedUntil: 0,
             rejectionStreak: 0
         };
@@ -151,7 +145,6 @@ class TokenBucketRateLimiter {
             current.tokens = Math.min(this.burstCapacity, current.tokens + elapsedMs * this.refillRatePerMs);
             current.lastRefillAt = now;
         }
-        current.lastSeenAt = now;
 
         if (current.blockedUntil > now) {
             this.buckets.set(key, current);
@@ -195,9 +188,7 @@ class TokenBucketRateLimiter {
  */
 function createLimiterMiddleware({ limiter, errorCode = 'RATE_LIMIT_EXCEEDED', errorMessage = 'Too many requests. Please retry later.' }) {
     return function limiterMiddleware(req, res, next) {
-        const now = Date.now();
-        const ip = getClientIp(req);
-        const decision = limiter.allow(ip, now);
+        const decision = limiter.allow(getClientKey(req), Date.now());
 
         if (decision.allowed) {
             return next();
@@ -269,6 +260,8 @@ const jobPollRateLimiter = createLimiterMiddleware({
 });
 
 module.exports = {
+    FixedWindowRateLimiter,
+    TokenBucketRateLimiter,
     sliceRateLimiter,
     adminRateLimiter,
     jobPollRateLimiter

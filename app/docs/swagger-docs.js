@@ -98,23 +98,85 @@ function createSwaggerDocument(pricing) {
         }
     };
 
-    const autoOrientField = {
-        type: 'boolean',
-        default: true,
-        description: 'Enable automatic orientation optimization. Invalid value returns `INVALID_AUTO_ORIENT`.'
+    const sliceResponses = {
+        200: { description: 'Slicing successful', content: { 'application/json': { schema: sliceSuccessSchema } } },
+        429: { description: 'Rate limit exceeded or per-client queue limit reached' },
+        503: { description: 'Slice queue full or queue wait timeout' },
+        400: { description: 'Bad Request' },
+        422: { description: 'Model or profile validation failed (for example out-of-printer-bounds model).' },
+        500: { description: 'Server Error' }
     };
-    const quantityField = {
-        type: 'integer',
-        default: 1,
-        minimum: 1,
-        maximum: 1000,
-        description: 'Number of pieces to price (pricing only; not part of the result cache key). Invalid value returns `INVALID_QUANTITY`.'
-    };
-    const includePreviewField = {
-        type: 'boolean',
-        default: false,
-        description: 'Add an isometric PNG preview (base64) of the model as sliced to the response. Invalid value returns `INVALID_INCLUDE_PREVIEW`.'
-    };
+
+    // The empty example keeps Swagger UI from pre-filling an invalid 0 into fields that are optional.
+    const optionalNumber = (description) => ({ type: 'number', example: '', description });
+    const rotationAngle = (axis) => ({
+        type: 'number',
+        default: 0,
+        description: `Optional rotation around ${axis} axis in degrees.`
+    });
+
+    /**
+     * Build the multipart contract shared by the slice endpoints.
+     * @param {{layerHeight: object, material: object, infillDescription: string, profiles: object}} engineFields Engine-specific parts.
+     * @returns {object} OpenAPI request body.
+     */
+    const createSliceRequestBody = ({ layerHeight, material, infillDescription, profiles }) => ({
+        required: true,
+        content: {
+            'multipart/form-data': {
+                schema: {
+                    type: 'object',
+                    properties: {
+                        choosenFile: {
+                            type: 'string',
+                            format: 'binary',
+                            description: 'Supported model/CAD file to slice and estimate price.'
+                        },
+                        layerHeight,
+                        material,
+                        infill: { type: 'integer', default: 20, minimum: 0, maximum: 100, description: infillDescription },
+                        sizeUnit: {
+                            type: 'string',
+                            enum: ['mm', 'inch'],
+                            default: 'mm',
+                            description: 'Unit for targetSizeX/Y/Z values.'
+                        },
+                        keepProportions: {
+                            type: 'boolean',
+                            default: true,
+                            description: 'If true, target dimensions are interpreted with locked aspect ratio.'
+                        },
+                        targetSizeX: optionalNumber('Optional target X size in the selected sizeUnit.'),
+                        targetSizeY: optionalNumber('Optional target Y size in the selected sizeUnit.'),
+                        targetSizeZ: optionalNumber('Optional target Z size in the selected sizeUnit.'),
+                        scalePercent: optionalNumber('Optional uniform scale in percent. Cannot be combined with targetSizeX/Y/Z.'),
+                        rotationX: rotationAngle('X'),
+                        rotationY: rotationAngle('Y'),
+                        rotationZ: rotationAngle('Z'),
+                        autoOrient: {
+                            type: 'boolean',
+                            default: true,
+                            description: 'Enable automatic orientation optimization. Invalid value returns `INVALID_AUTO_ORIENT`.'
+                        },
+                        quantity: {
+                            type: 'integer',
+                            default: 1,
+                            minimum: 1,
+                            maximum: 1000,
+                            description: 'Number of pieces to price (pricing only; not part of the result cache key). Invalid value returns `INVALID_QUANTITY`.'
+                        },
+                        includePreview: {
+                            type: 'boolean',
+                            default: false,
+                            description: 'Add an isometric PNG preview (base64) of the model as sliced to the response. Invalid value returns `INVALID_INCLUDE_PREVIEW`.'
+                        },
+                        ...profiles
+                    },
+                    required: ['choosenFile', 'layerHeight', 'material']
+                }
+            }
+        }
+    });
 
     const document = {
         openapi: '3.0.0',
@@ -159,14 +221,7 @@ function createSwaggerDocument(pricing) {
                 tags: ['Pricing'],
                 summary: 'Create a new FDM material.',
                 description: 'Protected endpoint. Requires x-api-key header.',
-                parameters: [
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
-                ],
+                parameters: [apiKeyHeader],
                 requestBody: {
                     required: true,
                     content: {
@@ -197,14 +252,7 @@ function createSwaggerDocument(pricing) {
                 tags: ['Pricing'],
                 summary: 'Create a new SLA material.',
                 description: 'Protected endpoint. Requires x-api-key header.',
-                parameters: [
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
-                ],
+                parameters: [apiKeyHeader],
                 requestBody: {
                     required: true,
                     content: {
@@ -242,12 +290,7 @@ function createSwaggerDocument(pricing) {
                         required: true,
                         schema: { type: 'string' }
                     },
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
+                    apiKeyHeader
                 ],
                 requestBody: {
                     required: true,
@@ -282,12 +325,7 @@ function createSwaggerDocument(pricing) {
                         required: true,
                         schema: { type: 'string' }
                     },
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
+                    apiKeyHeader
                 ],
                 responses: {
                     200: { description: 'Material deleted successfully' },
@@ -310,12 +348,7 @@ function createSwaggerDocument(pricing) {
                         required: true,
                         schema: { type: 'string' }
                     },
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
+                    apiKeyHeader
                 ],
                 requestBody: {
                     required: true,
@@ -350,12 +383,7 @@ function createSwaggerDocument(pricing) {
                         required: true,
                         schema: { type: 'string' }
                     },
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
+                    apiKeyHeader
                 ],
                 responses: {
                     200: { description: 'Material deleted successfully' },
@@ -479,100 +507,28 @@ function createSwaggerDocument(pricing) {
                 tags: ['Slicing'],
                 summary: 'PrusaSlicer endpoint (FDM/SLA auto mode by layer height).',
                 description: 'Uses PrusaSlicer. Automatically chooses technology by layer height: SLA for 0.025/0.05, FDM for 0.1/0.2/0.3. Supports optional size/scale/rotation preprocessing and printer profile based build-volume validation.',
-                consumes: ['multipart/form-data'],
-                requestBody: {
-                    required: true,
-                    content: {
-                        'multipart/form-data': {
-                            schema: {
-                                type: 'object',
-                                properties: {
-                                    choosenFile: {
-                                        type: 'string',
-                                        format: 'binary',
-                                        description: 'Supported model/CAD file to slice and estimate price.'
-                                    },
-                                    layerHeight: {
-                                        type: 'string',
-                                        enum: ['0.025', '0.05', '0.1', '0.2', '0.3'],
-                                        default: '0.2',
-                                        description: 'Allowed layer heights. Determines FDM or SLA technology for PrusaSlicer.'
-                                    },
-                                    material: {
-                                        type: 'string',
-                                        default: 'PLA',
-                                        description: 'Material key for selected technology (FDM or SLA). Invalid cross-technology pairing returns 4xx.' 
-                                    },
-                                    infill: {
-                                        type: 'integer',
-                                        default: 20,
-                                        minimum: 0,
-                                        maximum: 100,
-                                        description: 'Infill percentage from `0` to `100` (used for FDM).' 
-                                    },
-                                    sizeUnit: {
-                                        type: 'string',
-                                        enum: ['mm', 'inch'],
-                                        default: 'mm',
-                                        description: 'Unit for targetSizeX/Y/Z values.'
-                                    },
-                                    keepProportions: {
-                                        type: 'boolean',
-                                        default: true,
-                                        description: 'If true, target dimensions are interpreted with locked aspect ratio.'
-                                    },
-                                    targetSizeX: {
-                                        type: 'number',
-                                        description: 'Optional target X size in the selected sizeUnit.'
-                                    },
-                                    targetSizeY: {
-                                        type: 'number',
-                                        description: 'Optional target Y size in the selected sizeUnit.'
-                                    },
-                                    targetSizeZ: {
-                                        type: 'number',
-                                        description: 'Optional target Z size in the selected sizeUnit.'
-                                    },
-                                    scalePercent: {
-                                        type: 'number',
-                                        description: 'Optional uniform scale in percent. Cannot be combined with targetSizeX/Y/Z.'
-                                    },
-                                    rotationX: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around X axis in degrees.'
-                                    },
-                                    rotationY: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around Y axis in degrees.'
-                                    },
-                                    rotationZ: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around Z axis in degrees.'
-                                    },
-                                    autoOrient: autoOrientField,
-                                    quantity: quantityField,
-                                    includePreview: includePreviewField,
-                                    printerProfile: {
-                                        type: 'string',
-                                        description: 'Optional override profile filename from `configs/prusa` (for example `FDM_0.2mm.ini`, or `MK4_FDM_0.1mm.ini` / `MK4_FDM_0.2mm.ini` / `MK4_FDM_0.3mm.ini` for the Original Prusa MK4).'
-                                    }
-                                },
-                                required: ['choosenFile', 'layerHeight', 'material']
-                            }
+                requestBody: createSliceRequestBody({
+                    layerHeight: {
+                        type: 'string',
+                        enum: ['0.025', '0.05', '0.1', '0.2', '0.3'],
+                        default: '0.2',
+                        description: 'Allowed layer heights. Determines FDM or SLA technology for PrusaSlicer.'
+                    },
+                    material: {
+                        type: 'string',
+                        default: 'PLA',
+                        description: 'Material key for selected technology (FDM or SLA). Invalid cross-technology pairing returns 4xx.'
+                    },
+                    infillDescription: 'Infill percentage from `0` to `100` (used for FDM).',
+                    profiles: {
+                        printerProfile: {
+                            type: 'string',
+                            example: '',
+                            description: 'Optional override profile filename from `configs/prusa` (for example `FDM_0.2mm.ini`, or `MK4_FDM_0.1mm.ini` / `MK4_FDM_0.2mm.ini` / `MK4_FDM_0.3mm.ini` for the Original Prusa MK4).'
                         }
                     }
-                },
-                responses: {
-                    200: { description: 'Slicing successful', content: { 'application/json': { schema: sliceSuccessSchema } } },
-                    429: { description: 'Rate limit exceeded or per-client queue limit reached' },
-                    503: { description: 'Slice queue full or queue wait timeout' },
-                    400: { description: 'Bad Request' },
-                    422: { description: 'Model or profile validation failed (for example out-of-printer-bounds model).' },
-                    500: { description: 'Server Error' }
-                }
+                }),
+                responses: sliceResponses
             }
         },
         '/orca/slice': {
@@ -580,104 +536,33 @@ function createSwaggerDocument(pricing) {
                 tags: ['Slicing'],
                 summary: 'OrcaSlicer endpoint (FDM-only).',
                 description: 'Uses OrcaSlicer and always processes as FDM, including pricing. Supports optional size/scale/rotation preprocessing, machine/process profile overrides, and profile-based build-volume validation.',
-                consumes: ['multipart/form-data'],
-                requestBody: {
-                    required: true,
-                    content: {
-                        'multipart/form-data': {
-                            schema: {
-                                type: 'object',
-                                properties: {
-                                    choosenFile: {
-                                        type: 'string',
-                                        format: 'binary',
-                                        description: 'Supported model/CAD file to slice and estimate price.'
-                                    },
-                                    layerHeight: {
-                                        type: 'string',
-                                        enum: ['0.1', '0.2', '0.3'],
-                                        default: '0.2',
-                                        description: 'Requested FDM layer height profile for OrcaSlicer.'
-                                    },
-                                    material: {
-                                        type: 'string',
-                                        default: 'PLA',
-                                        description: 'FDM material key.'
-                                    },
-                                    infill: {
-                                        type: 'integer',
-                                        default: 20,
-                                        minimum: 0,
-                                        maximum: 100,
-                                        description: 'Infill percentage from `0` to `100`.'
-                                    },
-                                    sizeUnit: {
-                                        type: 'string',
-                                        enum: ['mm', 'inch'],
-                                        default: 'mm',
-                                        description: 'Unit for targetSizeX/Y/Z values.'
-                                    },
-                                    keepProportions: {
-                                        type: 'boolean',
-                                        default: true,
-                                        description: 'If true, target dimensions are interpreted with locked aspect ratio.'
-                                    },
-                                    targetSizeX: {
-                                        type: 'number',
-                                        description: 'Optional target X size in the selected sizeUnit.'
-                                    },
-                                    targetSizeY: {
-                                        type: 'number',
-                                        description: 'Optional target Y size in the selected sizeUnit.'
-                                    },
-                                    targetSizeZ: {
-                                        type: 'number',
-                                        description: 'Optional target Z size in the selected sizeUnit.'
-                                    },
-                                    scalePercent: {
-                                        type: 'number',
-                                        description: 'Optional uniform scale in percent. Cannot be combined with targetSizeX/Y/Z.'
-                                    },
-                                    rotationX: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around X axis in degrees.'
-                                    },
-                                    rotationY: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around Y axis in degrees.'
-                                    },
-                                    rotationZ: {
-                                        type: 'number',
-                                        default: 0,
-                                        description: 'Optional rotation around Z axis in degrees.'
-                                    },
-                                    autoOrient: autoOrientField,
-                                    quantity: quantityField,
-                                    includePreview: includePreviewField,
-                                    printerProfile: {
-                                        type: 'string',
-                                        description: 'Optional Orca machine profile filename from `configs/orca` (`Bambu_P1S_0.4_nozzle.json`, `Bambu_A1_0.4_nozzle.json`, `Bambu_A1_mini_0.4_nozzle.json`).'
-                                    },
-                                    processProfile: {
-                                        type: 'string',
-                                        description: 'Optional Orca process profile filename from `configs/orca` (for example `FDM_0.2mm.json`).'
-                                    }
-                                },
-                                required: ['choosenFile', 'layerHeight', 'material']
-                            }
+                requestBody: createSliceRequestBody({
+                    layerHeight: {
+                        type: 'string',
+                        enum: ['0.1', '0.2', '0.3'],
+                        default: '0.2',
+                        description: 'Requested FDM layer height profile for OrcaSlicer.'
+                    },
+                    material: {
+                        type: 'string',
+                        default: 'PLA',
+                        description: 'FDM material key.'
+                    },
+                    infillDescription: 'Infill percentage from `0` to `100`.',
+                    profiles: {
+                        printerProfile: {
+                            type: 'string',
+                            example: '',
+                            description: 'Optional Orca machine profile filename from `configs/orca` (`Bambu_P1S_0.4_nozzle.json`, `Bambu_A1_0.4_nozzle.json`, `Bambu_A1_mini_0.4_nozzle.json`).'
+                        },
+                        processProfile: {
+                            type: 'string',
+                            example: '',
+                            description: 'Optional Orca process profile filename from `configs/orca` (for example `FDM_0.2mm.json`).'
                         }
                     }
-                },
-                responses: {
-                    200: { description: 'Slicing successful', content: { 'application/json': { schema: sliceSuccessSchema } } },
-                    429: { description: 'Rate limit exceeded or per-client queue limit reached' },
-                    503: { description: 'Slice queue full or queue wait timeout' },
-                    400: { description: 'Bad Request' },
-                    422: { description: 'Model or profile validation failed (for example out-of-printer-bounds model).' },
-                    500: { description: 'Server Error' }
-                }
+                }),
+                responses: sliceResponses
             }
         },
         '/admin/output-files': {
@@ -685,14 +570,7 @@ function createSwaggerDocument(pricing) {
                 tags: ['Admin'],
                 summary: 'List generated files under output directory.',
                 description: 'Protected endpoint. Requires x-api-key header.',
-                parameters: [
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
-                ],
+                parameters: [apiKeyHeader],
                 responses: {
                     200: {
                         description: 'Output files listed successfully',
@@ -742,12 +620,7 @@ function createSwaggerDocument(pricing) {
                         schema: { type: 'string' },
                         description: 'Output file name (for example `Camera-output-1777587007258.gcode`) or the special token `ALL` for ZIP download.'
                     },
-                    {
-                        name: 'x-api-key',
-                        in: 'header',
-                        required: true,
-                        schema: { type: 'string' }
-                    }
+                    apiKeyHeader
                 ],
                 responses: {
                     200: {

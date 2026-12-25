@@ -10,6 +10,8 @@ const DEFAULTS = {
     JSON_BODY_LIMIT: '1mb',
     FORM_BODY_LIMIT: '1mb',
     MAX_UPLOAD_BYTES: 500 * 1024 * 1024,
+    MAX_UPLOAD_FIELDS: 50,
+    MAX_UPLOAD_FIELD_BYTES: 4 * 1024,
     MAX_LOG_OUTPUT: 4000,
     SLICE_COMMAND_TIMEOUT_MS: 600000,
     SLICE_TIMEOUT_MINUTES: 10,
@@ -22,6 +24,7 @@ const DEFAULTS = {
     MAX_SLICE_QUEUE_PER_IP: 5,
     MAX_SLICE_QUEUE_WAIT_MS: 300000,
     MAX_CONCURRENT_SLICES: 1,
+    PYTHON_WARM_WORKERS: 1,
     MAX_ZIP_ENTRIES: 500,
     MAX_ZIP_UNCOMPRESSED_BYTES: 500 * 1024 * 1024,
     DEFAULT_LAYER_HEIGHT: 0.2,
@@ -90,13 +93,22 @@ const MIN_BUILD_VOLUMES = {
 
 /**
  * Accepted file extensions grouped by processing pipeline.
- * @type {{direct: string[], cad: string[], archive: string[]}}
+ * @type {{mesh: string[], cad: string[], archive: string[]}}
  */
 const EXTENSIONS = {
-    direct: ['.stl', '.obj', '.3mf'],
-    cad: ['.stp', '.step', '.igs', '.iges', '.ply'],
+    mesh: ['.stl', '.obj', '.3mf', '.ply'],
+    cad: ['.stp', '.step', '.igs', '.iges'],
     archive: ['.zip']
 };
+
+/** Formats that describe a model themselves (everything except archives). */
+const MODEL_EXTENSIONS = new Set([...EXTENSIONS.mesh, ...EXTENSIONS.cad]);
+
+/** Every accepted upload format. */
+const UPLOAD_EXTENSIONS = new Set([...MODEL_EXTENSIONS, ...EXTENSIONS.archive]);
+
+/** Generated print files served by the admin endpoints. */
+const OUTPUT_EXTENSIONS = new Set(['.gcode', '.sl1']);
 
 /**
  * Resolve HTTP port from environment with range validation.
@@ -121,5 +133,8 @@ module.exports = {
     MAX_BUILD_VOLUMES,
     MIN_BUILD_VOLUMES,
     EXTENSIONS,
+    MODEL_EXTENSIONS,
+    UPLOAD_EXTENSIONS,
+    OUTPUT_EXTENSIONS,
     PORT
 };

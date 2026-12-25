@@ -3,6 +3,8 @@
  * Normalizes runtime and middleware errors into stable JSON payloads.
  */
 
+const { toLogValue } = require('../utils/logger');
+
 /**
  * Build standardized API error payload.
  * @param {string} message Human-readable error message.
@@ -43,7 +45,7 @@ const KNOWN_ERROR_RULES = Object.freeze([
         errorCode: 'UPLOADED_FILE_TOO_LARGE'
     },
     {
-        match: (err) => err?.code === 'LIMIT_UNEXPECTED_FILE',
+        match: (err) => err?.code === 'LIMIT_UNEXPECTED_FILE' || err?.code === 'LIMIT_FILE_COUNT',
         status: 400,
         message: 'Unexpected file field. Use "choosenFile" for uploads.',
         errorCode: 'UNEXPECTED_FILE_FIELD'
@@ -55,31 +57,12 @@ const KNOWN_ERROR_RULES = Object.freeze([
         errorCode: 'UNSUPPORTED_FILE_FORMAT'
     },
     {
-        match: (err) => err?.name === 'MulterError',
+        match: (err) => err?.name === 'MulterError' || err?.code === 'MALFORMED_MULTIPART',
         status: 400,
         message: 'Invalid file upload.',
         errorCode: 'UPLOAD_ERROR'
     }
 ]);
-
-/**
- * Match known middleware/runtime errors to stable response metadata.
- * @param {Error & {status?: number, code?: string, type?: string}} err Error instance.
- * @returns {{status: number, message: string, errorCode: string} | null} Mapped error metadata.
- */
-function resolveKnownErrorRule(err) {
-    for (const rule of KNOWN_ERROR_RULES) {
-        if (rule.match(err)) {
-            return {
-                status: rule.status,
-                message: rule.message,
-                errorCode: rule.errorCode
-            };
-        }
-    }
-
-    return null;
-}
 
 /**
  * Express error middleware.
@@ -94,7 +77,7 @@ function errorHandler(err, req, res, next) {
         return next(err);
     }
 
-    const knownError = resolveKnownErrorRule(err);
+    const knownError = KNOWN_ERROR_RULES.find((rule) => rule.match(err));
     if (knownError) {
         return res.status(knownError.status).json(buildErrorResponse(knownError.message, knownError.errorCode));
     }
@@ -103,7 +86,7 @@ function errorHandler(err, req, res, next) {
     const isServerError = status >= 500;
 
     if (isServerError) {
-        console.error(`[ERROR] Unhandled request failure (${req.method} ${req.originalUrl}):`, err);
+        console.error(`[ERROR] Unhandled request failure (${req.method} ${toLogValue(req.originalUrl)}):`, err);
     }
 
     const payload = isServerError

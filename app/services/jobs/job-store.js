@@ -3,7 +3,7 @@
  */
 
 const crypto = require('node:crypto');
-const { parsePositiveInt } = require('../slice/number-utils');
+const { parsePositiveInt } = require('../../utils/env');
 const { recordJobTransition } = require('../metrics.service');
 
 const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

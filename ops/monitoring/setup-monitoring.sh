@@ -15,13 +15,19 @@ fi
 
 MONITOR_DOMAIN="$1"
 PROJECT_DIR="${2:-$PWD}"
+SITE_TEMPLATE="$(dirname "${BASH_SOURCE[0]}")/nginx-monitor.template.conf"
 # Credentials used for Nginx Basic Auth in front of Uptime Kuma.
 MONITOR_BASIC_AUTH_USER="${MONITOR_BASIC_AUTH_USER:-}"
 MONITOR_BASIC_AUTH_PASSWORD="${MONITOR_BASIC_AUTH_PASSWORD:-}"
 
 if [[ -z "$MONITOR_BASIC_AUTH_USER" || -z "$MONITOR_BASIC_AUTH_PASSWORD" ]]; then
   echo "Error: set MONITOR_BASIC_AUTH_USER and MONITOR_BASIC_AUTH_PASSWORD before running this script."
-  echo "Example: MONITOR_BASIC_AUTH_USER=admin MONITOR_BASIC_AUTH_PASSWORD='StrongPassword123!' sudo bash ops/monitoring/setup-monitoring.sh monitor.example.com"
+  echo "Example: MONITOR_BASIC_AUTH_USER=admin MONITOR_BASIC_AUTH_PASSWORD='<password>' sudo --preserve-env=MONITOR_BASIC_AUTH_USER,MONITOR_BASIC_AUTH_PASSWORD bash ops/monitoring/setup-monitoring.sh monitor.example.com"
+  exit 1
+fi
+
+if [[ ! "$MONITOR_DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "Error: invalid monitor domain."
   exit 1
 fi
 
@@ -40,33 +46,15 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y nginx certbot python3-certbot-
 echo "[3/6] Writing Nginx site config for ${MONITOR_DOMAIN}..."
 # Create dedicated htpasswd file for this monitoring domain.
 HTPASSWD_FILE="/etc/nginx/.htpasswd-${MONITOR_DOMAIN}"
-HASHED_PASSWORD="$(openssl passwd -apr1 "$MONITOR_BASIC_AUTH_PASSWORD")"
+# The password goes through stdin: command-line arguments are visible to every local user.
+HASHED_PASSWORD="$(printf '%s' "$MONITOR_BASIC_AUTH_PASSWORD" | openssl passwd -apr1 -stdin)"
+install -o root -g www-data -m 640 /dev/null "$HTPASSWD_FILE"
 printf "%s:%s\n" "$MONITOR_BASIC_AUTH_USER" "$HASHED_PASSWORD" >"$HTPASSWD_FILE"
-chmod 640 "$HTPASSWD_FILE"
 
-cat >/etc/nginx/sites-available/${MONITOR_DOMAIN} <<EOF
-server {
-    listen 80;
-    server_name ${MONITOR_DOMAIN};
-  # Keep monitor uploads/requests tiny to reduce abuse surface.
-  client_max_body_size 2m;
-
-  # First protection layer for admin monitor endpoint.
-  auth_basic "Restricted Monitoring";
-  auth_basic_user_file ${HTPASSWD_FILE};
-
-    location / {
-      proxy_pass http://127.0.0.1:3001;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host \$host;
-    }
-}
-EOF
+sed "s/__MONITOR_DOMAIN__/${MONITOR_DOMAIN}/g" "$SITE_TEMPLATE" >"/etc/nginx/sites-available/${MONITOR_DOMAIN}"
 
 echo "[4/6] Enabling Nginx site..."
-ln -sf /etc/nginx/sites-available/${MONITOR_DOMAIN} /etc/nginx/sites-enabled/${MONITOR_DOMAIN}
+ln -sf "/etc/nginx/sites-available/${MONITOR_DOMAIN}" "/etc/nginx/sites-enabled/${MONITOR_DOMAIN}"
 nginx -t
 systemctl restart nginx
 

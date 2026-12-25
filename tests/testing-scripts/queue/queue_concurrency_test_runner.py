@@ -30,10 +30,6 @@ TESTS_ROOT = SCRIPTS_ROOT.parent.parent / "testing-files"
 PROJECT_ROOT = SCRIPTS_ROOT.parent.parent.parent
 RESULTS_DIR = SCRIPTS_ROOT.parent / "results"
 REPORT_PATH = RESULTS_DIR / "queue_concurrency_test_result.md"
-LEGACY_REPORT_FILES = (
-    RESULTS_DIR / "queue_concurrency_test_report.json",
-    RESULTS_DIR / "queue_concurrency_test_report.md",
-)
 PRUSA_SLICE_ENDPOINT = "/prusa/slice"
 ORCA_SLICE_ENDPOINT = "/orca/slice"
 SUPPORTED_EXTENSIONS = {
@@ -306,9 +302,6 @@ def main() -> int:
         return 1
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    for legacy_path in LEGACY_REPORT_FILES:
-        if legacy_path.exists():
-            legacy_path.unlink()
 
     base_url, admin_api_key = resolve_runtime_env()
 

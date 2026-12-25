@@ -23,10 +23,6 @@ SCRIPT_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_ROOT.parent.parent.parent
 RESULTS_DIR = SCRIPT_ROOT.parent / "results"
 REPORT_PATH = RESULTS_DIR / "rate_limit_regression_test_result.md"
-LEGACY_REPORT_FILES = (
-    RESULTS_DIR / "rate_limit_regression_test_report.json",
-    RESULTS_DIR / "rate_limit_regression_test_report.md",
-)
 
 DEFAULTS = {
     "SLICE_RATE_LIMIT_WINDOW_MS": 60_000,
@@ -314,9 +310,6 @@ def write_report(
     slice_probe: ProbeResult,
 ) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    for legacy_path in LEGACY_REPORT_FILES:
-        if legacy_path.exists():
-            legacy_path.unlink()
 
     success = admin_probe.success and slice_probe.success
     generated_at = datetime.now(timezone.utc).isoformat()

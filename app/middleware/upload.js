@@ -1,43 +1,51 @@
 /**
- * Shared multer upload middleware for model input files.
- * Restricted to single file on 'choosenFile' field with extension validation.
+ * Multipart upload middleware: a single model file on 'choosenFile' plus the text options.
  */
 
 const multer = require('multer');
 const path = require('node:path');
 const { HELP_FILES_DIR } = require('../config/paths');
-const { DEFAULTS, EXTENSIONS } = require('../config/constants');
+const { DEFAULTS, UPLOAD_EXTENSIONS } = require('../config/constants');
+const { parsePositiveInt } = require('../utils/env');
 
-const ALLOWED_UPLOAD_EXTENSIONS = new Set([
-    ...EXTENSIONS.direct,
-    ...EXTENSIONS.cad,
-    ...EXTENSIONS.archive
-]);
+const UPLOAD_FIELD_NAME = 'choosenFile';
 
 /**
- * Resolve maximum accepted multipart upload size from environment.
- * @returns {number} Maximum upload size in bytes.
+ * Create an error handled by the global error handler.
+ * @param {string} message Error message.
+ * @param {string} code Rule code (see errorHandler).
+ * @returns {Error & {code: string}} Error instance.
  */
-function resolveMaxUploadBytes() {
-    const parsed = Number.parseInt(process.env.MAX_UPLOAD_BYTES || `${DEFAULTS.MAX_UPLOAD_BYTES}`, 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULTS.MAX_UPLOAD_BYTES;
+function createUploadError(message, code) {
+    return Object.assign(new Error(message), { code });
 }
 
-const upload = multer({
+const parseMultipart = multer({
     dest: HELP_FILES_DIR,
     limits: {
-        fileSize: resolveMaxUploadBytes()
+        fileSize: parsePositiveInt(process.env.MAX_UPLOAD_BYTES, DEFAULTS.MAX_UPLOAD_BYTES),
+        files: 1,
+        fields: DEFAULTS.MAX_UPLOAD_FIELDS,
+        fieldSize: DEFAULTS.MAX_UPLOAD_FIELD_BYTES,
+        parts: DEFAULTS.MAX_UPLOAD_FIELDS + 1
     },
     fileFilter: (req, file, cb) => {
-        const ext = path.extname(file.originalname).toLowerCase();
-        if (ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
-            return cb(null, true);
-        }
-        const err = new Error('Unsupported file format.');
-        err.status = 400;
-        err.code = 'UNSUPPORTED_FILE_FORMAT';
-        return cb(err);
+        const isSupported = UPLOAD_EXTENSIONS.has(path.extname(file.originalname).toLowerCase());
+        cb(isSupported ? null : createUploadError('Unsupported file format.', 'UNSUPPORTED_FILE_FORMAT'), isSupported);
     }
-});
+}).single(UPLOAD_FIELD_NAME);
 
-module.exports = { upload };
+/**
+ * Parse the upload. A malformed multipart body is a client error; the parser reports it as a plain Error.
+ * @param {import('express').Request} req Express request.
+ * @param {import('express').Response} res Express response.
+ * @param {import('express').NextFunction} next Next middleware.
+ * @returns {void}
+ */
+function uploadModelFile(req, res, next) {
+    parseMultipart(req, res, (err) => {
+        next(err && !err.code && !err.status ? createUploadError(err.message, 'MALFORMED_MULTIPART') : err);
+    });
+}
+
+module.exports = { uploadModelFile };

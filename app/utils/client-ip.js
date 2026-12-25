@@ -1,27 +1,48 @@
 /**
- * Shared client IP resolution utility for request logging and rate-limiting.
+ * Client address resolution for request logging, rate limiting and queue fairness.
  */
 
+const net = require('node:net');
+
+const IPV6_PREFIX_GROUPS = 4;
+
 /**
- * Normalize IPv6-mapped IPv4 addresses for cleaner log output.
- * @param {string} ip Candidate IP string.
- * @returns {string} Normalized IP string.
+ * Resolve request origin IP. Forwarded headers count only as far as the Express `trust proxy` setting allows.
+ * @param {import('express').Request} req Express request object.
+ * @returns {string} Client IP string (IPv4-mapped IPv6 addresses are shown as IPv4).
  */
-function normalizeIp(ip) {
-    if (!ip) return 'unknown';
+function getClientIp(req) {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
 }
 
 /**
- * Resolve request origin IP.
- * Trust behavior is controlled by Express `trust proxy` setting configured at app bootstrap.
- * @param {import('express').Request} req Express request object.
- * @returns {string} Client IP string.
+ * Reduce an address to the unit one client controls: an IPv4 address or an IPv6 /64 network.
+ * Without this a single IPv6 subscriber could rotate through 2^64 addresses to evade every limit.
+ * @param {string} ip Client address.
+ * @returns {string} Key for per-client limits.
  */
-function getClientIp(req) {
-    return normalizeIp(req.ip || req.socket?.remoteAddress || 'unknown');
+function toClientKey(ip) {
+    if (!net.isIPv6(ip)) return ip;
+
+    const [head, tail] = ip.split('%')[0].split('::');
+    const headGroups = head ? head.split(':') : [];
+    const tailGroups = tail ? tail.split(':') : [];
+    const zeros = tail === undefined ? 0 : 8 - headGroups.length - tailGroups.length;
+    return [...headGroups, ...new Array(Math.max(0, zeros)).fill('0'), ...tailGroups]
+        .slice(0, IPV6_PREFIX_GROUPS)
+        .map((group) => Number.parseInt(group, 16).toString(16))
+        .join(':')
+        .concat('::/64');
 }
 
-module.exports = {
-    getClientIp
-};
+/**
+ * Per-client key used by rate limits and the slice queue.
+ * @param {import('express').Request} req Express request object.
+ * @returns {string} Client key.
+ */
+function getClientKey(req) {
+    return toClientKey(getClientIp(req));
+}
+
+module.exports = { getClientIp, getClientKey, toClientKey };

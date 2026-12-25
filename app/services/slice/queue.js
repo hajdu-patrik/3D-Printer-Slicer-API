@@ -3,24 +3,12 @@
  */
 
 const { DEFAULTS } = require('../../config/constants');
-const { parsePositiveInt } = require('./number-utils');
+const { parsePositiveInt } = require('../../utils/env');
 
-const MAX_SLICE_QUEUE_LENGTH = parsePositiveInt(
-    process.env.MAX_SLICE_QUEUE_LENGTH || `${DEFAULTS.MAX_SLICE_QUEUE_LENGTH}`,
-    DEFAULTS.MAX_SLICE_QUEUE_LENGTH
-);
-const MAX_SLICE_QUEUE_PER_IP = parsePositiveInt(
-    process.env.MAX_SLICE_QUEUE_PER_IP || `${DEFAULTS.MAX_SLICE_QUEUE_PER_IP}`,
-    DEFAULTS.MAX_SLICE_QUEUE_PER_IP
-);
-const MAX_SLICE_QUEUE_WAIT_MS = parsePositiveInt(
-    process.env.MAX_SLICE_QUEUE_WAIT_MS || `${DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS}`,
-    DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS
-);
-const MAX_CONCURRENT_SLICES = parsePositiveInt(
-    process.env.MAX_CONCURRENT_SLICES || `${DEFAULTS.MAX_CONCURRENT_SLICES}`,
-    DEFAULTS.MAX_CONCURRENT_SLICES
-);
+const MAX_SLICE_QUEUE_LENGTH = parsePositiveInt(process.env.MAX_SLICE_QUEUE_LENGTH, DEFAULTS.MAX_SLICE_QUEUE_LENGTH);
+const MAX_SLICE_QUEUE_PER_IP = parsePositiveInt(process.env.MAX_SLICE_QUEUE_PER_IP, DEFAULTS.MAX_SLICE_QUEUE_PER_IP);
+const MAX_SLICE_QUEUE_WAIT_MS = parsePositiveInt(process.env.MAX_SLICE_QUEUE_WAIT_MS, DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS);
+const MAX_CONCURRENT_SLICES = parsePositiveInt(process.env.MAX_CONCURRENT_SLICES, DEFAULTS.MAX_CONCURRENT_SLICES);
 
 const sliceQueue = [];
 let activeSliceJobs = 0;
@@ -71,34 +59,6 @@ class SliceQueueClientLimitError extends SliceQueueError {
     }
 }
 
-const LEGACY_QUEUE_ERROR_PREFIXES = Object.freeze({
-    'QUEUE_FULL|': { status: 503, errorCode: 'SLICE_QUEUE_FULL' },
-    'QUEUE_TIMEOUT|': { status: 503, errorCode: 'SLICE_QUEUE_TIMEOUT' },
-    'QUEUE_CLIENT_LIMIT|': { status: 429, errorCode: 'SLICE_QUEUE_CLIENT_LIMIT' }
-});
-
-/**
- * Convert legacy prefixed queue error messages into response metadata.
- * @param {Error} err Queue error.
- * @returns {{status: number, errorCode: string, error: string} | null} Normalized mapping when recognized.
- */
-function parseLegacyQueueError(err) {
-    const message = typeof err?.message === 'string' ? err.message : '';
-
-    for (const [prefix, metadata] of Object.entries(LEGACY_QUEUE_ERROR_PREFIXES)) {
-        if (message.startsWith(prefix)) {
-            const errorText = message.slice(prefix.length).trim() || 'Queue processing failed.';
-            return {
-                status: metadata.status,
-                errorCode: metadata.errorCode,
-                error: errorText
-            };
-        }
-    }
-
-    return null;
-}
-
 /**
  * Normalize queue-domain errors into stable API response payload metadata.
  * @param {Error} err Queue error.
@@ -112,18 +72,6 @@ function toQueueErrorResponse(err) {
                 success: false,
                 error: err.message,
                 errorCode: err.errorCode
-            }
-        };
-    }
-
-    const legacy = parseLegacyQueueError(err);
-    if (legacy) {
-        return {
-            status: legacy.status,
-            body: {
-                success: false,
-                error: legacy.error,
-                errorCode: legacy.errorCode
             }
         };
     }
@@ -224,16 +172,7 @@ function enqueueSliceJob(task, options = {}) {
     const queueKey = String(options.queueKey || 'anonymous');
 
     return new Promise((resolve, reject) => {
-        if (sliceQueue.length >= MAX_SLICE_QUEUE_LENGTH) {
-            reject(new SliceQueueFullError());
-            return;
-        }
-
-        if (getTotalJobsForKey(queueKey) >= MAX_SLICE_QUEUE_PER_IP) {
-            reject(new SliceQueueClientLimitError());
-            return;
-        }
-
+        assertSliceQueueCapacity(queueKey);
         sliceQueue.push({ task, resolve, reject, enqueuedAt: Date.now(), queueKey });
         incrementKeyCount(queuedByKey, queueKey);
         runNextSliceJob();

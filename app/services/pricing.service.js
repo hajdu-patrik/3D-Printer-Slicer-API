@@ -2,19 +2,13 @@
  * Pricing service facade for loading, persisting, and querying material hourly rates.
  */
 
-const { PRICING_FILE, LEGACY_PRICING_FILE } = require('../config/paths');
+const { PRICING_FILE } = require('../config/paths');
 const { DEFAULT_PRICING } = require('../config/constants');
 const { PricingRepository } = require('./pricing/repository');
 const { PricingCatalog } = require('./pricing/catalog');
 
-const pricingRepository = new PricingRepository({
-    primaryFile: PRICING_FILE,
-    legacyFile: LEGACY_PRICING_FILE,
-    defaultPricing: DEFAULT_PRICING
-});
-
+const pricingRepository = new PricingRepository({ filePath: PRICING_FILE });
 const pricingCatalog = new PricingCatalog(DEFAULT_PRICING);
-let activePricingFile = PRICING_FILE;
 
 /**
  * Persist current in-memory pricing to disk.
@@ -22,49 +16,33 @@ let activePricingFile = PRICING_FILE;
  */
 function savePricingToDisk() {
     try {
-        activePricingFile = pricingRepository.saveToPrimary(pricingCatalog.getPricing());
+        pricingRepository.write(pricingCatalog.getPricing());
         return true;
     } catch (err) {
-        console.error(`[PRICING UPDATE] Failed to save pricing file (${pricingRepository.primaryFile}): ${err.message}`);
+        console.error(`[PRICING UPDATE] Failed to save pricing file (${PRICING_FILE}): ${err.message}`);
         return false;
     }
 }
 
 /**
- * Load pricing configuration from disk and merge with defaults.
- * If file is missing or invalid, defaults are restored and persisted.
+ * Load pricing configuration from disk and merge it with defaults.
+ * A missing or unreadable file is replaced with the defaults.
  * @returns {void}
  */
 function loadPricingFromDisk() {
-    const existingCandidates = pricingRepository.getExistingCandidates();
-
-    if (existingCandidates.length === 0) {
-        pricingCatalog.resetToDefault();
-        if (savePricingToDisk()) {
-            console.log(`[PRICING UPDATE] Pricing file was missing. Default pricing created at ${activePricingFile}.`);
-        } else {
-            console.error('[PRICING UPDATE] Could not persist default pricing to any storage target.');
-        }
-        return;
-    }
-
-    for (const candidateFile of existingCandidates) {
+    if (pricingRepository.exists()) {
         try {
-            const diskPricing = pricingRepository.readPricingFile(candidateFile);
-            pricingCatalog.setPricing(diskPricing);
-            activePricingFile = PRICING_FILE;
-            if (candidateFile !== PRICING_FILE) {
-                savePricingToDisk();
-            }
+            pricingCatalog.setPricing(pricingRepository.read());
             return;
         } catch (err) {
-            console.warn(`[PRICING UPDATE] Failed to read ${candidateFile}. Reason: ${err.message}`);
+            console.warn(`[PRICING UPDATE] Pricing file is unreadable, using defaults. Reason: ${err.message}`);
         }
     }
 
-    console.warn('[PRICING UPDATE] All pricing files were unreadable, using defaults.');
     pricingCatalog.resetToDefault();
-    savePricingToDisk();
+    if (savePricingToDisk()) {
+        console.log(`[PRICING UPDATE] Default pricing created at ${PRICING_FILE}.`);
+    }
 }
 
 /**
@@ -214,7 +192,6 @@ function setSetupFee(technology, value) {
 }
 
 module.exports = {
-    DEFAULT_PRICING,
     getMaterialCost,
     setMaterialCost,
     clearMaterialCost,

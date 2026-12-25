@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const { parseSliceOptions } = require('../../app/services/slice/options');
-const { buildSlicerCommandArgs } = require('../../app/services/slice/engine');
+const { buildPrusaArgs, buildOrcaArgs } = require('../../app/services/slice/engine');
 const { resolvePrusaBedCenter, resolveMaterialOverlayPath } = require('../../app/services/slice/profiles');
 
 const REPO = path.resolve(__dirname, '..', '..');
@@ -51,30 +51,33 @@ test('quantity accepts 1..1000 and rejects the rest', () => {
 });
 
 test('Prusa FDM args: --center from bed center, default 100,100 when null', () => {
-    const withCenter = buildSlicerCommandArgs('FDM', 'cfg.ini', '/o/out.gcode', '20%', 'prusa', null, { x: 128, y: 128 });
+    const input = { technology: 'FDM', configFile: 'cfg.ini', outputPath: '/o/out.gcode', infillPercentage: '20%' };
+    const withCenter = buildPrusaArgs({ ...input, bedCenter: { x: 128, y: 128 } });
     assert.deepEqual(withCenter.slice(0, 4), ['--load', 'cfg.ini', '--center', '128,128']);
     assert.ok(withCenter.includes('--export-gcode'));
     assert.equal(withCenter[withCenter.indexOf('--fill-density') + 1], '20%');
 
-    const fallback = buildSlicerCommandArgs('FDM', 'cfg.ini', '/o/out.gcode', '20%', 'prusa', null, null);
+    const fallback = buildPrusaArgs({ ...input, bedCenter: null });
     assert.equal(fallback[fallback.indexOf('--center') + 1], '100,100');
 });
 
 test('Prusa SLA args export sla', () => {
-    const args = buildSlicerCommandArgs('SLA', 'cfg.ini', '/o/out.sl1', '20%', 'prusa');
+    const args = buildPrusaArgs({
+        technology: 'SLA', configFile: 'cfg.ini', outputPath: '/o/out.sl1', infillPercentage: '20%', bedCenter: null
+    });
     assert.ok(args.includes('--export-sla'));
     assert.ok(!args.includes('--export-gcode'));
 });
 
 test('Orca args: --orient 0 and --load-filaments only when given', () => {
-    const out = path.join('o', 'x.gcode');
-    const without = buildSlicerCommandArgs('FDM', 'proc.json', out, '20%', 'orca', 'machine.json');
+    const input = { machineConfigFile: 'machine.json', processConfigFile: 'proc.json', outputDir: 'o' };
+    const without = buildOrcaArgs({ ...input, materialConfigFile: null });
     assert.equal(without[without.indexOf('--orient') + 1], '0');
     assert.equal(without[without.indexOf('--load-settings') + 1], 'machine.json;proc.json');
     assert.ok(!without.includes('--load-filaments'));
     assert.ok(!without.includes('--center'));
 
-    const withFilament = buildSlicerCommandArgs('FDM', 'proc.json', out, '20%', 'orca', 'machine.json', null, 'fil.json');
+    const withFilament = buildOrcaArgs({ ...input, materialConfigFile: 'fil.json' });
     assert.equal(withFilament[withFilament.indexOf('--load-filaments') + 1], 'fil.json');
 });
 

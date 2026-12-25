@@ -22,10 +22,6 @@ sys.path.insert(0, str(SCRIPT_ROOT.parent))
 PROJECT_ROOT = SCRIPT_ROOT.parent.parent.parent
 RESULTS_DIR = SCRIPT_ROOT.parent / "results"
 REPORT_PATH = RESULTS_DIR / "admin_output_files_test_result.md"
-LEGACY_REPORT_FILES = (
-    RESULTS_DIR / "admin_output_files_test_report.json",
-    RESULTS_DIR / "admin_output_files_test_report.md",
-)
 from common.env_utils import read_dotenv, resolve_admin_key_candidates, resolve_base_url
 from common.http_utils import curl_json
 
@@ -68,9 +64,6 @@ def read_admin_api_key_candidates() -> list[str]:
 
 def write_report(*, base_url: str, success: bool, details: dict) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    for legacy_path in LEGACY_REPORT_FILES:
-        if legacy_path.exists():
-            legacy_path.unlink()
 
     generated_at = datetime.now(timezone.utc).isoformat()
 

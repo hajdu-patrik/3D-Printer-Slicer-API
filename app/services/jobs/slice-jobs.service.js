@@ -2,78 +2,64 @@
  * Async slice job submission and status lookup (additive to the synchronous slice endpoints).
  */
 
-const { getClientIp } = require('../../utils/client-ip');
+const { getClientKey } = require('../../utils/client-ip');
 const { cleanupFiles } = require('../slice/common');
+const { ENGINES } = require('../slice/engine');
 const { assertSliceQueueCapacity, toQueueErrorResponse } = require('../slice/queue');
-const { sliceJobStore, JobStore, JobStoreFullError } = require('./job-store');
+const { sliceJobStore, JobStore } = require('./job-store');
 const metrics = require('../metrics.service');
-const {
-    ENGINE_OPTIONS,
-    buildSubmission,
-    validateSliceRequest,
-    enqueueSlicePipeline,
-    toQueueErrorResult,
-    sendResult
-} = require('../slice.service');
+const { prepareSliceRequest, runSliceRequest, toSubmissionErrorResult } = require('../slice.service');
+
+/**
+ * Reserve a job id once the queue is known to have room.
+ * @param {string} queueKey Per-client queue key.
+ * @returns {string} Job id.
+ */
+function reserveJob(queueKey) {
+    try {
+        assertSliceQueueCapacity(queueKey);
+    } catch (err) {
+        const queueResponse = toQueueErrorResponse(err);
+        if (queueResponse) metrics.recordQueueRejection(queueResponse.body.errorCode, 'precheck');
+        throw err;
+    }
+    return sliceJobStore.create().jobId;
+}
 
 /**
  * Create an async submit handler (202 + jobId) for an engine.
- * Cheap validation failures and queue rejections are returned synchronously with the sync-endpoint bodies.
- * @param {'prusa'|'orca'} engineKey Engine key.
- * @returns {(req: import('express').Request, res: import('express').Response) => Promise<import('express').Response | void>} Handler.
+ * Validation failures and queue rejections are returned synchronously with the sync-endpoint bodies.
+ * @param {typeof ENGINES.prusa | typeof ENGINES.orca} engine Slicer engine.
+ * @returns {import('express').RequestHandler} Handler.
  */
-function createSubmitJobHandler(engineKey) {
-    const engineOptions = ENGINE_OPTIONS[engineKey];
-
+function createSubmitJobHandler(engine) {
     return async function submitSliceJob(req, res) {
-        let submission = null;
+        const queueKey = getClientKey(req);
+        let request;
+        let jobId;
         try {
-            submission = await buildSubmission(req);
-
-            const validation = validateSliceRequest(submission, engineOptions);
-            if (validation.result) {
-                return sendResult(res, validation.result);
-            }
-
-            const queueKey = getClientIp(req);
-
-            // Synchronous capacity check immediately followed by enqueue (no await in between),
-            // so a queue rejection can never surface after the 202 was promised.
-            assertSliceQueueCapacity(queueKey);
-            const { jobId } = sliceJobStore.create();
-
-            enqueueSlicePipeline(submission, engineOptions, queueKey, {
-                onStart: () => sliceJobStore.markProcessing(jobId)
-            }).then(
-                (result) => sliceJobStore.complete(jobId, result),
-                (err) => sliceJobStore.complete(jobId, toQueueErrorResult(err))
-            );
-
-            return res.status(202).json({
-                success: true,
-                jobId,
-                status: 'queued',
-                statusUrl: `/slice/jobs/${jobId}`
-            });
+            request = await prepareSliceRequest(req, engine);
+            // No await between this check and runSliceRequest(), so a queue rejection can never
+            // surface after the 202 was promised.
+            jobId = reserveJob(queueKey);
         } catch (err) {
-            if (submission?.file) {
-                cleanupFiles([submission.file.path]);
-            }
-
-            if (err instanceof JobStoreFullError) {
-                return res.status(err.status).json({
-                    success: false,
-                    error: err.message,
-                    errorCode: err.errorCode
-                });
-            }
-
-            const queueResponse = toQueueErrorResponse(err);
-            if (queueResponse) {
-                metrics.recordQueueRejection(queueResponse.body.errorCode, 'precheck');
-            }
-            return sendResult(res, toQueueErrorResult(err));
+            if (request) cleanupFiles([request.file.path]);
+            const { status, body } = err.errorCode === 'JOB_STORE_FULL'
+                ? { status: err.status, body: { success: false, error: err.message, errorCode: err.errorCode } }
+                : toSubmissionErrorResult(err);
+            return res.status(status).json(body);
         }
+
+        runSliceRequest(request, queueKey, { onStart: () => sliceJobStore.markProcessing(jobId) })
+            .catch(toSubmissionErrorResult)
+            .then((result) => sliceJobStore.complete(jobId, result));
+
+        return res.status(202).json({
+            success: true,
+            jobId,
+            status: 'queued',
+            statusUrl: `/slice/jobs/${jobId}`
+        });
     };
 }
 
@@ -107,7 +93,7 @@ function getSliceJobStatus(req, res) {
 }
 
 module.exports = {
-    submitPrusaSliceJob: createSubmitJobHandler('prusa'),
-    submitOrcaSliceJob: createSubmitJobHandler('orca'),
+    submitPrusaSliceJob: createSubmitJobHandler(ENGINES.prusa),
+    submitOrcaSliceJob: createSubmitJobHandler(ENGINES.orca),
     getSliceJobStatus
 };

@@ -2,11 +2,10 @@
  * Model transformation planning (scale/rotate) and post-transform bounds validation.
  */
 
-const { PYTHON_EXECUTABLE } = require('../../config/python');
-const { runCommand } = require('./command');
-const { parsePreprocessResult } = require('./input-processing');
+const { transformModel } = require('./input-processing');
 const { validateModelDimensionsAgainstLimits } = require('./profiles');
 const { roundDimensions } = require('./common');
+const { RequestError } = require('./errors');
 
 /**
  * Check whether all base model dimensions are positive.
@@ -155,95 +154,42 @@ function buildModelTransformPlan(modelInfo, transformOptions) {
 }
 
 /**
- * Execute Python-based scale/rotation transform (single process, returns new geometry stats).
- * @param {string} inputPath Input STL path.
- * @param {{scale: {x: number, y: number, z: number}, rotationDeg: {x: number, y: number, z: number}}} transformPlan Transform plan.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {Promise<{transformedPath: string, modelInfo: {x: number, y: number, z: number, height_mm: number, volume_mm3: number, surface_area_mm2: number, is_watertight: boolean, triangle_count: number}}>} Transformed file and stats.
- */
-async function applyModelTransform(inputPath, transformPlan, filesCleanupList) {
-    const transformedPath = inputPath.replace(/\.stl$/i, `_scaled_${Date.now()}.stl`);
-    filesCleanupList.push(transformedPath);
-
-    const fmt = (value) => Number.parseFloat(value).toString();
-    const { stdout } = await runCommand(PYTHON_EXECUTABLE, [
-        'preprocess.py', 'transform', inputPath, transformedPath,
-        '--scale', fmt(transformPlan.scale.x), fmt(transformPlan.scale.y), fmt(transformPlan.scale.z),
-        '--rotate', fmt(transformPlan.rotationDeg.x), fmt(transformPlan.rotationDeg.y), fmt(transformPlan.rotationDeg.z)
-    ]);
-
-    return { transformedPath, modelInfo: parsePreprocessResult(stdout) };
-}
-
-/**
- * Apply optional transform and validate final model bounds against build-volume limits.
- * @param {string} processableFile STL candidate path.
- * @param {{x: number|string, y: number|string, z: number|string, height_mm?: number}} originalModelInfo Original model metadata.
- * @param {{unit: 'mm'|'inch', keepProportions: boolean, requestedTargetSize: {x: number | null, y: number | null, z: number | null}, targetSizeMm: {x: number | null, y: number | null, z: number | null}, scalePercent: number | null, rotationDeg: {x: number, y: number, z: number}}} transformOptions Parsed transform options.
+ * Apply the requested transform and validate the final model against the printer limits.
+ * @param {import('./geometry-worker').GeometryWorker} worker Geometry worker of this request.
+ * @param {{processableFile: string, modelInfo: {x: number, y: number, z: number, height_mm: number}}} model Prepared model.
+ * @param {object} transformOptions Parsed transform options.
  * @param {{min: {x: number, y: number, z: number}, max: {x: number, y: number, z: number}, sourceProfile: string}} buildVolumeLimits Printer limits.
  * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {Promise<
- *   {isValid: true, processableFile: string, transformPlan: {requiresTransform: boolean, scale: {x: number, y: number, z: number}, rotationDeg: {x: number, y: number, z: number}, requestedUnit: 'mm'|'inch', keepProportions: boolean, requestedTargetSize: {x: number | null, y: number | null, z: number | null}, predictedSizeMm: {x: number, y: number, z: number}}, effectiveModelInfo: {x: number, y: number, z: number, height_mm: number}, modelBoundsValidation: {isValid: true, dimensions: {x: number, y: number, z: number}}}
- *   | {isValid: false, status: number, response: {success: false, error: string, errorCode: string, model_dimensions_mm?: {x: number, y: number, z: number}, build_volume_limits_mm?: {min: {x: number, y: number, z: number}, max: {x: number, y: number, z: number}, source_profile: string}}}
- * >} Validation result.
+ * @returns {Promise<{processableFile: string, transformPlan: object, modelInfo: {x: number, y: number, z: number, height_mm: number}, modelBoundsValidation: {isValid: true, dimensions: {x: number, y: number, z: number}}}>} Slicer-ready model.
+ * @throws {RequestError} When the options cannot be applied or the result does not fit the printer.
  */
-async function applyTransformAndValidateModel(
-    processableFile,
-    originalModelInfo,
-    transformOptions,
-    buildVolumeLimits,
-    filesCleanupList
-) {
-    const transformPlanResult = buildModelTransformPlan(originalModelInfo, transformOptions);
-    if (!transformPlanResult.isValid) {
-        return {
-            isValid: false,
-            status: 400,
-            response: {
-                success: false,
-                error: transformPlanResult.error,
-                errorCode: 'INVALID_SIZE_OPTIONS'
-            }
-        };
-    }
-    const transformPlan = transformPlanResult.plan;
-
-    let transformedFilePath = processableFile;
-    let effectiveModelInfo = originalModelInfo;
-    if (transformPlan.requiresTransform) {
-        const transformed = await applyModelTransform(processableFile, transformPlan, filesCleanupList);
-        transformedFilePath = transformed.transformedPath;
-        effectiveModelInfo = transformed.modelInfo;
+async function applyTransformAndValidateModel(worker, model, transformOptions, buildVolumeLimits, filesCleanupList) {
+    const planResult = buildModelTransformPlan(model.modelInfo, transformOptions);
+    if (!planResult.isValid) {
+        throw new RequestError(400, 'INVALID_SIZE_OPTIONS', planResult.error);
     }
 
-    const hasKnownFinalDimensions = [effectiveModelInfo.x, effectiveModelInfo.y, effectiveModelInfo.z]
-        .every((value) => Number.parseFloat(value) > 0);
-    if (!hasKnownFinalDimensions) {
-        return {
-            isValid: false,
-            status: 422,
-            response: {
-                success: false,
-                error: 'Model dimensions could not be resolved after preprocessing.',
-                errorCode: 'MODEL_DIMENSIONS_UNAVAILABLE'
-            }
-        };
+    const { plan } = planResult;
+    const { processableFile, modelInfo } = plan.requiresTransform
+        ? await transformModel(worker, model.processableFile, plan, filesCleanupList)
+        : model;
+
+    if (!hasPositiveDimensions(modelInfo)) {
+        throw new RequestError(
+            422,
+            'MODEL_DIMENSIONS_UNAVAILABLE',
+            'Model dimensions could not be resolved after preprocessing.'
+        );
     }
 
-    const modelBoundsValidation = validateModelDimensionsAgainstLimits(effectiveModelInfo, buildVolumeLimits);
+    const modelBoundsValidation = validateModelDimensionsAgainstLimits(modelInfo, buildVolumeLimits);
     if (!modelBoundsValidation.isValid) {
-        const issues = [
-            ...modelBoundsValidation.tooSmall,
-            ...modelBoundsValidation.tooLarge
-        ].join('; ');
-
-        return {
-            isValid: false,
-            status: 422,
-            response: {
-                success: false,
-                error: `Model dimensions are outside selected printer limits. ${issues}`,
-                errorCode: 'MODEL_OUT_OF_PRINTER_BOUNDS',
+        const issues = [...modelBoundsValidation.tooSmall, ...modelBoundsValidation.tooLarge].join('; ');
+        throw new RequestError(
+            422,
+            'MODEL_OUT_OF_PRINTER_BOUNDS',
+            `Model dimensions are outside selected printer limits. ${issues}`,
+            {
                 model_dimensions_mm: roundDimensions(modelBoundsValidation.dimensions),
                 build_volume_limits_mm: {
                     min: roundDimensions(buildVolumeLimits.min),
@@ -251,16 +197,10 @@ async function applyTransformAndValidateModel(
                     source_profile: buildVolumeLimits.sourceProfile
                 }
             }
-        };
+        );
     }
 
-    return {
-        isValid: true,
-        processableFile: transformedFilePath,
-        transformPlan,
-        effectiveModelInfo,
-        modelBoundsValidation
-    };
+    return { processableFile, transformPlan: plan, modelInfo, modelBoundsValidation };
 }
 
 module.exports = {

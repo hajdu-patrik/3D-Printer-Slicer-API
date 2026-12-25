@@ -1,14 +1,9 @@
-"""Orientation optimizer for print models.
-
-Provides a deterministic, vectorized orientation search that is shared by
-preprocess.py (single-process pipeline) and the legacy standalone CLI below.
+"""Deterministic, vectorized orientation search for print models.
 
 Candidates: the original orientation plus the largest convex-hull faces laid
 flat on the build plate. Each candidate is scored on height, overhang (support)
 area and plate contact. No mesh repair of any kind is performed.
 """
-
-import sys
 
 import numpy as np
 import trimesh
@@ -57,7 +52,8 @@ def score_orientation(vertices, face_idx, face_normals, face_areas, technology):
     total_area = max(float(face_areas.sum()), 1e-9)
     diagonal = max(float(np.linalg.norm(vertices.max(axis=0) - vertices.min(axis=0))), 1e-9)
 
-    face_z_max = z[face_idx].max(axis=1)
+    corner_a, corner_b, corner_c = z[face_idx.T]  # pairwise maximum is far faster than max(axis=1)
+    face_z_max = np.maximum(np.maximum(corner_a, corner_b), corner_c)
     on_plate = face_z_max <= z_min + PLATE_CONTACT_TOLERANCE_MM
     overhang_mask = (face_normals[:, 2] < OVERHANG_NORMAL_Z) & ~on_plate
     overhang_area = float(face_areas[overhang_mask].sum())
@@ -120,27 +116,3 @@ def apply_rotation(mesh, rotation):
     matrix = np.eye(4)
     matrix[:3, :3] = rotation
     mesh.apply_transform(matrix)
-
-
-def optimize_orientation(input_path, output_path, technology='FDM'):
-    """Legacy CLI entry: orient an STL and export it (prefer preprocess.py)."""
-    try:
-        mesh = trimesh.load(input_path)
-        if isinstance(mesh, trimesh.Scene):
-            mesh = trimesh.util.concatenate(mesh.dump())
-        rotation, _ = find_best_orientation(mesh, technology)
-        apply_rotation(mesh, rotation)
-        mesh.apply_translation(-mesh.centroid)
-        mesh.apply_translation([0, 0, -float(mesh.bounds[0][2])])
-        mesh.export(output_path)
-        print(f"[PYTHON ORIENT] Success! Saved to {output_path}")
-    except Exception as exc:
-        print(f"[PYTHON ORIENT] ERROR: Could not optimize orientation from this input file. {exc}")
-        sys.exit(1)
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        print("Usage: python3 orient.py input.stl output.stl [FDM/SLA]")
-        sys.exit(1)
-    optimize_orientation(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "FDM")

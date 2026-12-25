@@ -45,7 +45,6 @@ class SliceScenario:
     material: str
     layer_heights: tuple[float, ...]
     report_filename: str
-    legacy_report_files: tuple[str, ...] = ()
     expected_failures: tuple[ExpectedFailure, ...] = ()
 
 
@@ -429,10 +428,6 @@ def run_scenario(
     report_path = results_dir / scenario.report_filename
 
     results_dir.mkdir(parents=True, exist_ok=True)
-    for legacy_filename in scenario.legacy_report_files:
-        legacy_path = results_dir / legacy_filename
-        if legacy_path.exists():
-            legacy_path.unlink()
 
     base_url, has_admin_key = _resolve_runtime_env(project_root)
     print(

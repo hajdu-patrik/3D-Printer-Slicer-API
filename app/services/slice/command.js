@@ -1,16 +1,16 @@
 /**
- * Child process command execution helpers for slicer/converter calls.
+ * Child process execution helper for the slicer binaries.
  */
 
 const { execFile } = require('node:child_process');
 const { DEFAULTS } = require('../../config/constants');
+const { buildChildEnv, preferAsOomVictim } = require('../../utils/child-process');
+const { parsePositiveInt } = require('../../utils/env');
 
 const DEBUG_COMMAND_LOGS = process.env.DEBUG_COMMAND_LOGS === 'true';
 const MAX_LOG_OUTPUT = DEFAULTS.MAX_LOG_OUTPUT;
-const COMMAND_TIMEOUT_MS = Number.parseInt(
-    process.env.SLICE_COMMAND_TIMEOUT_MS || `${DEFAULTS.SLICE_COMMAND_TIMEOUT_MS}`,
-    10
-) || DEFAULTS.SLICE_COMMAND_TIMEOUT_MS;
+const MAX_COMMAND_OUTPUT_BYTES = 10 * 1024 * 1024;
+const COMMAND_TIMEOUT_MS = parsePositiveInt(process.env.SLICE_COMMAND_TIMEOUT_MS, DEFAULTS.SLICE_COMMAND_TIMEOUT_MS);
 
 /**
  * Truncate command output for safe/compact logging.
@@ -23,6 +23,14 @@ function truncateLogOutput(text) {
 }
 
 /**
+ * Describe a processing timeout for logs.
+ * @returns {string} Message.
+ */
+function buildTimeoutMessage() {
+    return `The slicing process timed out after ${Math.round(COMMAND_TIMEOUT_MS / 60000)} minutes.`;
+}
+
+/**
  * Execute command with argument array using execFile (no shell interpolation).
  * @param {string} executable Command executable path or name.
  * @param {string[]} args Command arguments array.
@@ -30,13 +38,19 @@ function truncateLogOutput(text) {
  */
 function runCommand(executable, args = []) {
     return new Promise((resolve, reject) => {
-        execFile(executable, args, { maxBuffer: 1024 * 10000, timeout: COMMAND_TIMEOUT_MS }, (error, stdout, stderr) => {
+        const options = {
+            maxBuffer: MAX_COMMAND_OUTPUT_BYTES,
+            timeout: COMMAND_TIMEOUT_MS,
+            killSignal: 'SIGKILL',
+            env: buildChildEnv()
+        };
+        const child = execFile(executable, args, options, (error, stdout, stderr) => {
             if (DEBUG_COMMAND_LOGS && stdout) console.log(`[CMD LOG]:\n${truncateLogOutput(stdout)}`);
             if (DEBUG_COMMAND_LOGS && stderr) console.error(`[CMD ERR]:\n${truncateLogOutput(stderr)}`);
 
             if (error) {
                 if (error.killed) {
-                    error.message = `The slicing process timed out after ${Math.round(COMMAND_TIMEOUT_MS / 60000)} minutes.`;
+                    error.message = buildTimeoutMessage();
                 }
 
                 console.error(`[EXEC ERROR] Command failed: ${executable} ${args.join(' ')}`);
@@ -46,11 +60,16 @@ function runCommand(executable, args = []) {
                 error.stderr = stderr || stdout || error.message;
                 return reject(error);
             }
-            resolve({ stdout, stderr });
+            return resolve({ stdout, stderr });
         });
+        preferAsOomVictim(child.pid);
     });
 }
 
 module.exports = {
-    runCommand
+    COMMAND_TIMEOUT_MS,
+    DEBUG_COMMAND_LOGS,
+    buildTimeoutMessage,
+    runCommand,
+    truncateLogOutput
 };

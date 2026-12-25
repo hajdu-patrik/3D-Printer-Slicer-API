@@ -1,8 +1,7 @@
 /**
- * Slice response payload composition and pricing strategies.
+ * Slice response payload composition and pricing.
  */
 
-const path = require('node:path');
 const { getRate, getMaterialCost, getSetupFee } = require('../pricing.service');
 const { roundDimensions, roundToThree } = require('./common');
 
@@ -46,7 +45,7 @@ const MATERIAL_USAGE = Object.freeze({
 });
 
 /**
- * Price calculator strategy: minimum quarter-hour billing, material cost, setup fee and quantity,
+ * Price calculator: minimum quarter-hour billing, material cost, setup fee and quantity,
  * with upward rounding of the total to nearest 10 HUF.
  * perPiece = max(hours, 0.25) * hourlyRate + materialAmount * materialCostPerUnit
  * total = ceil((setupFee + quantity * perPiece) / 10) * 10
@@ -76,20 +75,6 @@ function calculateQuarterHourMinimumPrice(input) {
     };
 }
 
-const PRICING_STRATEGIES = Object.freeze({
-    FDM: calculateQuarterHourMinimumPrice,
-    SLA: calculateQuarterHourMinimumPrice
-});
-
-/**
- * Resolve pricing calculation strategy for technology.
- * @param {'FDM'|'SLA'} technology Active print technology.
- * @returns {(input: object) => Record<string, number|string>} Pricing strategy.
- */
-function resolvePricingStrategy(technology) {
-    return PRICING_STRATEGIES[technology] || calculateQuarterHourMinimumPrice;
-}
-
 /**
  * Calculate request pricing for parsed print stats.
  * @param {'FDM'|'SLA'} technology Active print technology.
@@ -101,7 +86,7 @@ function resolvePricingStrategy(technology) {
 function calculateSlicePricing(technology, material, stats, quantity = 1) {
     const hourlyRate = getRate(technology, material);
     const normalizedQuantity = normalizeQuantity(quantity);
-    const breakdown = resolvePricingStrategy(technology)({
+    const breakdown = calculateQuarterHourMinimumPrice({
         hourlyRate,
         materialCostPerUnit: getMaterialCost(technology, material),
         setupFee: getSetupFee(technology),
@@ -116,25 +101,6 @@ function calculateSlicePricing(technology, material, stats, quantity = 1) {
         quantity: normalizedQuantity,
         breakdown
     };
-}
-
-const PROFILE_RESPONSE_MAPPERS = Object.freeze({
-    orca: (context) => ({
-        machine_profile: path.basename(context.orcaMachineConfigFile),
-        process_profile: path.basename(context.baseConfigFile)
-    }),
-    prusa: (context) => ({
-        prusa_profile: path.basename(context.baseConfigFile)
-    })
-});
-
-/**
- * Resolve profile payload mapper based on selected slicing engine.
- * @param {'prusa'|'orca'} engine Engine key.
- * @returns {(context: {baseConfigFile: string, orcaMachineConfigFile: string | null}) => Record<string, string>} Mapper function.
- */
-function resolveProfileMapper(engine) {
-    return PROFILE_RESPONSE_MAPPERS[engine] || PROFILE_RESPONSE_MAPPERS.prusa;
 }
 
 /**
@@ -176,8 +142,7 @@ function buildModelGeometry(modelGeometry) {
  * technology: 'FDM'|'SLA',
  * material: string,
  * infillPercentage: string,
- * orcaMachineConfigFile: string | null,
- * baseConfigFile: string,
+ * profiles: Record<string, string>,
  * transformOptions: {unit: 'mm'|'inch', scalePercent: number | null},
  * transformPlan: {keepProportions: boolean, requestedTargetSize: {x: number | null, y: number | null, z: number | null}, scale: {x: number, y: number, z: number}, rotationDeg: {x: number, y: number, z: number}},
  * originalModelInfo: {x: number, y: number, z: number},
@@ -200,12 +165,12 @@ function buildSliceSuccessResponse(context) {
         buildVolumeLimits,
         stats,
         modelGeometry,
+        profiles,
         preview,
         quantity: rawQuantity
     } = context;
 
     const { hourlyRate, totalPrice, quantity, breakdown } = calculateSlicePricing(technology, material, stats, rawQuantity);
-    const profiles = resolveProfileMapper(engine)(context);
 
     const payload = {
         success: true,
@@ -257,7 +222,5 @@ function buildSliceSuccessResponse(context) {
 module.exports = {
     buildSliceSuccessResponse,
     buildModelGeometry,
-    calculateSlicePricing,
-    resolveProfileMapper,
-    resolvePricingStrategy
+    calculateSlicePricing
 };

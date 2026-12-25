@@ -10,14 +10,9 @@ const {
     MAX_BUILD_VOLUMES,
     MIN_BUILD_VOLUMES
 } = require('../../config/constants');
-const {
-    OUTPUT_DIR,
-    HELP_FILES_DIR,
-    PRUSA_CONFIGS_DIR,
-    ORCA_CONFIGS_DIR
-} = require('../../config/paths');
+const { PRUSA_CONFIGS_DIR, ORCA_CONFIGS_DIR } = require('../../config/paths');
 const { parseNumberLike } = require('./value-parsers');
-const { roundToThree, cleanupOrcaResultMetadata } = require('./common');
+const { roundToThree } = require('./common');
 
 /**
  * Resolve Orca process profile filename from explicit override, env, or defaults.
@@ -37,24 +32,6 @@ function resolveOrcaProcessProfileName(layerKey, explicitProfile = null) {
     if (fallback) return fallback;
 
     return `FDM_${Number.parseFloat(layerKey).toFixed(1)}mm.json`;
-}
-
-/**
- * Resolve base profile config file path for selected engine/technology.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {'FDM'|'SLA'} technology Active technology.
- * @param {number} layerHeight Active layer height.
- * @param {{prusaProfile?: string | null, orcaMachineProfile?: string | null, orcaProcessProfile?: string | null}} [profileOverrides={}] Optional profile overrides.
- * @returns {string} Absolute config file path.
- */
-function resolveConfigPath(engine, technology, layerHeight, profileOverrides = {}) {
-    const normalizedLayer = Number.parseFloat(layerHeight).toFixed(1);
-    const profileName = engine === 'orca'
-        ? resolveOrcaProcessProfileName(normalizedLayer, profileOverrides.orcaProcessProfile)
-        : (profileOverrides.prusaProfile || `${technology}_${layerHeight}mm.ini`);
-
-    const baseDir = engine === 'orca' ? ORCA_CONFIGS_DIR : PRUSA_CONFIGS_DIR;
-    return path.join(baseDir, profileName);
 }
 
 /**
@@ -254,22 +231,6 @@ function parseDimensionLimitsFromPrusaProfile(configPath, technology) {
 }
 
 /**
- * Resolve effective build-volume limits for selected engine/profile pair.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {'FDM'|'SLA'} technology Active technology.
- * @param {string} configFile Process/profile config file.
- * @param {string | null} orcaMachineConfigFile Orca machine config path.
- * @returns {{min: {x: number, y: number, z: number}, max: {x: number, y: number, z: number}, sourceProfile: string}} Resolved limits.
- */
-function resolveBuildVolumeLimits(engine, technology, configFile, orcaMachineConfigFile) {
-    if (engine === 'orca') {
-        return parseDimensionLimitsFromOrcaMachineProfile(orcaMachineConfigFile, technology);
-    }
-
-    return parseDimensionLimitsFromPrusaProfile(configFile, technology);
-}
-
-/**
  * Validate model dimensions against configured printer limits.
  * @param {{x: number|string, y: number|string, z: number|string}} modelInfo Model dimension payload.
  * @param {{min: {x: number, y: number, z: number}, max: {x: number, y: number, z: number}, sourceProfile: string}} buildVolumeLimits Printer limits.
@@ -316,21 +277,17 @@ function validateModelDimensionsAgainstLimits(modelInfo, buildVolumeLimits) {
  * @param {string} baseProcessProfilePath Source process profile path.
  * @param {number} layerHeight Requested layer height.
  * @param {string} infillPercentage Infill override.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @returns {string} Runtime profile path.
+ * @param {string} runtimeProfilePath Target path.
+ * @returns {void}
  */
-function createOrcaRuntimeProcessProfile(baseProcessProfilePath, layerHeight, infillPercentage, filesCleanupList) {
+function writeOrcaRuntimeProfile(baseProcessProfilePath, layerHeight, infillPercentage, runtimeProfilePath) {
     const profileData = JSON.parse(fs.readFileSync(baseProcessProfilePath, 'utf8'));
     profileData.layer_height = `${layerHeight}`;
     profileData.sparse_infill_density = infillPercentage;
     profileData.layer_gcode = 'G92 E0';
     profileData.use_relative_e_distances = '0';
 
-    const runtimeProfilePath = path.join(HELP_FILES_DIR, `orca_runtime_${Date.now()}_${Math.floor(Math.random() * 100000)}.json`);
     fs.writeFileSync(runtimeProfilePath, JSON.stringify(profileData, null, 4));
-    filesCleanupList.push(runtimeProfilePath);
-
-    return runtimeProfilePath;
 }
 
 /**
@@ -428,34 +385,18 @@ function resolveMaterialOverlayPath(engine, technology, material, layerHeight, p
 }
 
 /**
- * Resolve Orca filament overlay path for --load-filaments (FDM only).
- * @param {string | null | undefined} material Requested material.
- * @returns {string | null} Absolute filament JSON path or null when no overlay exists.
- */
-function resolveOrcaFilamentConfigPath(material) {
-    return resolveMaterialOverlayPath('orca', 'FDM', material);
-}
-
-/**
  * Create temporary Prusa runtime profile with request-time overrides.
  * @param {string} baseConfigPath Source profile path.
  * @param {'FDM'|'SLA'} technology Active technology.
  * @param {number} layerHeight Requested layer height.
  * @param {string} infillPercentage Infill override.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @param {string | null} [material=null] Optional material whose overlay is merged into the profile.
- * @returns {string} Runtime profile path.
+ * @param {string | null} overlayPath Material overlay merged into the profile, if any.
+ * @param {string} runtimeProfilePath Target path.
+ * @returns {void}
  */
-function createPrusaRuntimeProfile(baseConfigPath, technology, layerHeight, infillPercentage, filesCleanupList, material = null) {
+function writePrusaRuntimeProfile(baseConfigPath, technology, layerHeight, infillPercentage, overlayPath, runtimeProfilePath) {
     let iniContent = fs.readFileSync(baseConfigPath, 'utf8');
 
-    const overlayPath = resolveMaterialOverlayPath(
-        'prusa',
-        technology,
-        material,
-        layerHeight,
-        resolvePrinterProfilePrefix(baseConfigPath)
-    );
     if (overlayPath) {
         for (const [key, value] of Object.entries(readIniKeyValues(overlayPath))) {
             iniContent = upsertIniKey(iniContent, key, value);
@@ -468,118 +409,18 @@ function createPrusaRuntimeProfile(baseConfigPath, technology, layerHeight, infi
         iniContent = upsertIniKey(iniContent, 'fill_density', infillPercentage);
     }
 
-    const runtimeProfilePath = path.join(HELP_FILES_DIR, `prusa_runtime_${Date.now()}_${Math.floor(Math.random() * 100000)}.ini`);
     fs.writeFileSync(runtimeProfilePath, iniContent);
-    filesCleanupList.push(runtimeProfilePath);
-
-    return runtimeProfilePath;
-}
-
-/**
- * Create runtime slicer profile for selected engine.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {string} baseConfigFile Source config path.
- * @param {'FDM'|'SLA'} technology Active technology.
- * @param {number} layerHeight Requested layer height.
- * @param {string} infillPercentage Infill override.
- * @param {string[]} filesCleanupList Cleanup collector.
- * @param {string | null} [material=null] Optional material; Prusa merges its overlay here, Orca uses resolveOrcaFilamentConfigPath instead.
- * @returns {string} Runtime profile path.
- */
-function createRuntimeSlicerProfile(engine, baseConfigFile, technology, layerHeight, infillPercentage, filesCleanupList, material = null) {
-    if (engine === 'orca') {
-        return createOrcaRuntimeProcessProfile(baseConfigFile, layerHeight, infillPercentage, filesCleanupList);
-    }
-
-    return createPrusaRuntimeProfile(baseConfigFile, technology, layerHeight, infillPercentage, filesCleanupList, material);
-}
-
-/**
- * Validate and resolve profile file selection for request.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {'FDM'|'SLA'} technology Active technology.
- * @param {number} layerHeight Requested layer height.
- * @param {{prusaProfile?: string | null, orcaMachineProfile?: string | null, orcaProcessProfile?: string | null}} profileOverrides Profile overrides.
- * @returns {{isValid: true, baseConfigFile: string, orcaMachineConfigFile: string | null} | {isValid: false, status: number, response: {success: false, error: string, errorCode: string}}} Selection result.
- */
-function resolveProfileSelection(engine, technology, layerHeight, profileOverrides) {
-    const baseConfigFile = resolveConfigPath(engine, technology, layerHeight, profileOverrides);
-    const orcaMachineConfigFile = engine === 'orca'
-        ? resolveOrcaMachineConfigPath(profileOverrides)
-        : null;
-
-    if (!fs.existsSync(baseConfigFile)) {
-        return {
-            isValid: false,
-            status: 400,
-            response: {
-                success: false,
-                error: `Selected profile file not found: ${path.basename(baseConfigFile)}`,
-                errorCode: 'PROFILE_NOT_FOUND'
-            }
-        };
-    }
-
-    if (engine === 'orca' && (!orcaMachineConfigFile || !fs.existsSync(orcaMachineConfigFile))) {
-        return {
-            isValid: false,
-            status: 400,
-            response: {
-                success: false,
-                error: `Selected Orca machine profile not found: ${path.basename(orcaMachineConfigFile || '')}`,
-                errorCode: 'PROFILE_NOT_FOUND'
-            }
-        };
-    }
-
-    return {
-        isValid: true,
-        baseConfigFile,
-        orcaMachineConfigFile
-    };
-}
-
-/**
- * Emit selected profile info to logs.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {string | null} orcaMachineConfigFile Orca machine profile path.
- * @param {string} baseConfigFile Process/base profile path.
- * @param {string} infillPercentage Infill override.
- * @param {number} layerHeight Layer height override.
- * @returns {void}
- */
-function logEngineProfileSelection(engine, orcaMachineConfigFile, baseConfigFile, infillPercentage, layerHeight) {
-    if (engine === 'orca') {
-        console.log(`[INFO] Slicing with ${path.basename(orcaMachineConfigFile)} + ${path.basename(baseConfigFile)} (infill override: ${infillPercentage})...`);
-        return;
-    }
-
-    console.log(`[INFO] Slicing with ${path.basename(baseConfigFile)} (runtime layer=${layerHeight}, infill=${infillPercentage})...`);
-}
-
-/**
- * Apply engine-specific post-processing cleanup.
- * @param {'prusa'|'orca'} engine Slicer engine key.
- * @param {string} [metadataDir=OUTPUT_DIR] Directory containing engine metadata.
- * @returns {void}
- */
-function finalizeEngineMetadata(engine, metadataDir = OUTPUT_DIR) {
-    if (engine === 'orca') {
-        cleanupOrcaResultMetadata(metadataDir);
-    }
 }
 
 module.exports = {
-    resolveConfigPath,
+    resolveOrcaProcessProfileName,
+    parseDimensionLimitsFromOrcaMachineProfile,
+    parseDimensionLimitsFromPrusaProfile,
     resolveOrcaMachineConfigPath,
-    resolveBuildVolumeLimits,
     resolvePrusaBedCenter,
     resolveMaterialOverlayPath,
     resolvePrinterProfilePrefix,
-    resolveOrcaFilamentConfigPath,
     validateModelDimensionsAgainstLimits,
-    createRuntimeSlicerProfile,
-    resolveProfileSelection,
-    logEngineProfileSelection,
-    finalizeEngineMetadata
+    writeOrcaRuntimeProfile,
+    writePrusaRuntimeProfile
 };

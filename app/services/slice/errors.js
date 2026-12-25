@@ -1,172 +1,111 @@
 /**
- * Slice pipeline error classification and HTTP response mapping.
+ * Slice pipeline errors and their mapping to stable API responses.
  */
 
-const { DEFAULTS } = require('../../config/constants');
+const { DEFAULTS, UPLOAD_EXTENSIONS } = require('../../config/constants');
 const { logError } = require('../../utils/logger');
-const { cleanupFiles } = require('./common');
 
 /**
- * Detect converter-level geometry failures from command output.
- * @param {{message?: string, stderr?: string}} err Command error payload.
- * @returns {boolean} True when invalid source geometry is detected.
+ * Expected request failure with a ready-made client response.
  */
-function isSourceGeometryError(err) {
-    const combined = `${err?.message || ''}\n${err?.stderr || ''}`.toLowerCase();
-
-    const failedConverter = (
-        combined.includes('cad2stl.py') ||
-        combined.includes('mesh2stl.py') ||
-        combined.includes('preprocess.py')
-    );
-
-    const geometryHints = [
-        'critical error',
-        'invalid polygon geometry',
-        'could not create any geometry',
-        'scene is empty',
-        'mesh generation failed',
-        'conversion failed',
-        'not supported or is corrupted',
-        'impossible to mesh periodic surface',
-        'invalid file',
-        'could not read file',
-        'is not a valid cad file',
-        'could not convert this cad file',
-        'invalid mesh file',
-        'does not contain mesh geometry',
-        'could not convert this mesh file'
-    ];
-
-    return failedConverter && geometryHints.some((hint) => combined.includes(hint));
+class RequestError extends Error {
+    /**
+     * @param {number} status HTTP status.
+     * @param {string} errorCode Stable API error code.
+     * @param {string} message Client-facing message.
+     * @param {Record<string, unknown>} [details] Extra response fields.
+     */
+    constructor(status, errorCode, message, details = {}) {
+        super(message);
+        this.name = 'RequestError';
+        this.status = status;
+        this.body = { success: false, error: message, errorCode, ...details };
+    }
 }
 
 /**
- * Detect user-facing ZIP archive validation failures.
- * @param {{message?: string, stderr?: string}} err Command error payload.
- * @returns {boolean} True when archive validation failed.
+ * Human-readable list of accepted upload extensions.
+ * @returns {string} Comma-separated sorted extension list.
  */
-function isZipInputError(err) {
-    const combined = `${err?.message || ''}\n${err?.stderr || ''}`.toLowerCase();
-    return (
-        combined.includes('zip_guard|') ||
-        combined.includes('zip does not contain a supported') ||
-        combined.includes('encrypted zip files are not supported') ||
-        combined.includes('zip contains unsafe file paths') ||
-        combined.includes('zip contains too many files') ||
-        combined.includes('zip extracted size exceeds allowed limit') ||
-        (combined.includes('enoent') && combined.includes('.zip'))
+function getSupportedExtensionsText() {
+    return [...UPLOAD_EXTENSIONS].sort((a, b) => a.localeCompare(b)).join(', ');
+}
+
+/**
+ * Build the response for an unsupported upload format.
+ * @returns {RequestError} Error with the client response.
+ */
+function createUnsupportedFormatError() {
+    return new RequestError(
+        400,
+        'UNSUPPORTED_FILE_FORMAT',
+        `Unsupported file format. Supported file extensions: ${getSupportedExtensionsText()}`
     );
 }
 
 /**
- * Detect timeout conditions from process execution errors.
- * @param {{message?: string, stderr?: string, killed?: boolean}} err Command error payload.
- * @returns {boolean} True when timeout condition matched.
+ * Processing failures a client can act on, first match wins.
+ * `output` is the lowercased message and process output of the failure.
  */
-function isProcessingTimeoutError(err) {
-    const combined = `${err?.message || ''}\n${err?.stderr || ''}`.toLowerCase();
-    return (
-        combined.includes(`timed out after ${DEFAULTS.SLICE_TIMEOUT_MINUTES} minutes`) ||
-        combined.includes('etimedout') ||
-        err?.killed === true
-    );
-}
+const FAILURE_RULES = Object.freeze([
+    {
+        matches: (err, output) => err.killed === true || output.includes('etimedout'),
+        toError: () => new RequestError(
+            422,
+            'FILE_PROCESSING_TIMEOUT',
+            `Processing exceeded ${DEFAULTS.SLICE_TIMEOUT_MINUTES} minutes. The uploaded file may be too complex or invalid for automatic slicing. Please simplify or correct the file and try again.`
+        )
+    },
+    {
+        matches: (err) => err.code === 'INVALID_SOURCE_GEOMETRY',
+        toError: () => new RequestError(
+            400,
+            'INVALID_SOURCE_GEOMETRY',
+            'Uploaded model contains invalid or non-printable source data. Automatic repair is disabled to preserve exact model fidelity. Please upload a corrected model file.'
+        )
+    },
+    {
+        matches: (err) => err.code === 'INVALID_SOURCE_ARCHIVE',
+        toError: () => new RequestError(
+            400,
+            'INVALID_SOURCE_ARCHIVE',
+            'Uploaded ZIP file is invalid or does not contain a supported model file.'
+        )
+    },
+    {
+        matches: (err, output) => output.includes('unknown file format') && output.includes('input file must have'),
+        toError: createUnsupportedFormatError
+    },
+    {
+        matches: (err, output) => output.includes('process not compatible with printer'),
+        toError: () => new RequestError(
+            422,
+            'ORCA_PROFILE_INCOMPATIBLE',
+            'Orca profile preset combination is incompatible. Please check machine/process profile pairing.'
+        )
+    }
+]);
 
 /**
- * Detect unsupported input format failures emitted by converters/slicers.
- * @param {{message?: string, stderr?: string}} err Command error payload.
- * @returns {boolean} True when unsupported format is indicated.
+ * Convert any pipeline failure into a `{status, body}` result. Internal details are only logged.
+ * @param {Error & {stderr?: string, killed?: boolean, code?: string}} err Pipeline failure.
+ * @param {string} inputFile Uploaded input path (for the log).
+ * @returns {{status: number, body: Record<string, unknown>}} Response.
  */
-function isUnsupportedInputFormatError(err) {
-    const combined = `${err?.message || ''}\n${err?.stderr || ''}`.toLowerCase();
-    return (
-        combined.includes('unknown file format') &&
-        combined.includes('input file must have')
-    );
-}
+function toErrorResult(err, inputFile) {
+    if (err instanceof RequestError) return err;
 
-/**
- * Detect Orca process/machine profile compatibility errors.
- * @param {{message?: string, stderr?: string}} err Command error payload.
- * @returns {boolean} True when incompatible preset combination is reported.
- */
-function isOrcaPresetCompatibilityError(err) {
-    const combined = `${err?.message || ''}\n${err?.stderr || ''}`.toLowerCase();
-    return combined.includes('process not compatible with printer');
-}
-
-/**
- * Convert processing exceptions into stable API error responses.
- * @param {Error & {stderr?: string, killed?: boolean}} err Processing error.
- * @param {import('express').Response} res Express response.
- * @param {string[]} filesCleanupList Temporary files scheduled for cleanup.
- * @param {string} inputFile Uploaded input path.
- * @param {() => string} getSupportedInputExtensionsText Supported extension formatter callback.
- * @returns {import('express').Response} Serialized error response.
- */
-function handleProcessingError(err, res, filesCleanupList, inputFile, getSupportedInputExtensionsText) {
     console.error('[CRITICAL ERROR]', err.message);
-    cleanupFiles(filesCleanupList);
+    const output = `${err.message}\n${err.stderr || ''}`.toLowerCase();
+    const rule = FAILURE_RULES.find(({ matches }) => matches(err, output));
+    if (rule) return rule.toError();
 
-    if (isProcessingTimeoutError(err)) {
-        return res.status(422).json({
-            success: false,
-            error: `Processing exceeded ${DEFAULTS.SLICE_TIMEOUT_MINUTES} minutes. The uploaded file may be too complex or invalid for automatic slicing. Please simplify or correct the file and try again.`,
-            errorCode: 'FILE_PROCESSING_TIMEOUT'
-        });
-    }
-
-    if (isSourceGeometryError(err)) {
-        return res.status(400).json({
-            success: false,
-            error: 'Uploaded model contains invalid or non-printable source data. Automatic repair is disabled to preserve exact model fidelity. Please upload a corrected model file.',
-            errorCode: 'INVALID_SOURCE_GEOMETRY'
-        });
-    }
-
-    if (isZipInputError(err)) {
-        return res.status(400).json({
-            success: false,
-            error: 'Uploaded ZIP file is invalid or does not contain a supported model file.',
-            errorCode: 'INVALID_SOURCE_ARCHIVE'
-        });
-    }
-
-    if (isUnsupportedInputFormatError(err)) {
-        return res.status(400).json({
-            success: false,
-            error: `Unsupported file format. Supported file extensions: ${getSupportedInputExtensionsText()}`,
-            errorCode: 'UNSUPPORTED_FILE_FORMAT'
-        });
-    }
-
-    if (isOrcaPresetCompatibilityError(err)) {
-        return res.status(422).json({
-            success: false,
-            error: 'Orca profile preset combination is incompatible. Please check machine/process profile pairing.',
-            errorCode: 'ORCA_PROFILE_INCOMPATIBLE'
-        });
-    }
-
-    try {
-        logError({
-            message: err.message,
-            stderr: err.stderr,
-            stack: err.stack,
-            path: inputFile
-        });
-    } catch (error_) {
-        console.error(`[LOGGER ERROR] ${error_.message}`);
-    }
-
-    return res.status(500).json({
-        success: false,
-        error: 'Slicing failed. The error has been logged for review.',
-        errorCode: 'INTERNAL_PROCESSING_ERROR'
-    });
+    logError({ message: err.message, stderr: err.stderr, stack: err.stack, path: inputFile });
+    return new RequestError(
+        500,
+        'INTERNAL_PROCESSING_ERROR',
+        'Slicing failed. The error has been logged for review.'
+    );
 }
 
-module.exports = {
-    handleProcessingError
-};
+module.exports = { RequestError, toErrorResult };

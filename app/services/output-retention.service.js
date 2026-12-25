@@ -1,12 +1,12 @@
 /**
  * Periodic retention cleanup for generated output artifacts and stale upload temp files.
  *
- * Safety: never follows symlinks (lstat only), deletes only allowlisted names, and verifies
- * containment inside the real runtime directory before every deletion.
+ * Safety: never follows symlinks (lstat only) and deletes only direct children with allowlisted names.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { OUTPUT_EXTENSIONS } = require('../config/constants');
 const { OUTPUT_DIR, HELP_FILES_DIR } = require('../config/paths');
 const { parseNonNegativeInt } = require('../utils/env');
 
@@ -18,18 +18,12 @@ const CLEANUP_INTERVAL_MS = Math.max(
     parseNonNegativeInt(process.env.OUTPUT_CLEANUP_INTERVAL_MS, HOUR_MS)
 );
 
-const ALLOWED_OUTPUT_EXTENSIONS = new Set(['.gcode', '.sl1']);
 /** Isolated dirs are created by createIsolatedOutputDir(): `orca-job-<ms>-<random>`. */
 const ISOLATED_DIR_PATTERN = /^orca-job-\d+-[a-z0-9]+$/;
-/** Multer temp names are 32 hex chars; derived artifacts keep that prefix. */
+/** Multer temp names are 32 hex chars; every temp file of a request keeps that prefix. */
 const UPLOAD_TEMP_PATTERN = /^[0-9a-f]{32}/;
 /** Never delete isolated dirs younger than this, regardless of configuration (active slice safety). */
 const MIN_ISOLATED_DIR_AGE_MS = HOUR_MS;
-
-function isPathWithin(parentPath, candidatePath) {
-    const relative = path.relative(parentPath, candidatePath);
-    return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
-}
 
 /**
  * Sweep one directory, deleting entries accepted by `shouldDelete`.
@@ -49,10 +43,7 @@ function sweepDirectory(rootDir, shouldDelete) {
 
     let removed = 0;
     for (const name of names) {
-        if (name.includes('/') || name.includes('\\')) continue;
         const target = path.join(realRoot, name);
-        if (!isPathWithin(realRoot, target)) continue;
-
         try {
             const stats = fs.lstatSync(target);
             if (stats.isSymbolicLink()) continue;
@@ -88,7 +79,7 @@ function runRetentionCleanup(now = Date.now()) {
         const total = sweepDirectory(OUTPUT_DIR, ({ name, stats }) => {
             const age = now - stats.mtimeMs;
             if (stats.isFile()) {
-                return ALLOWED_OUTPUT_EXTENSIONS.has(path.extname(name).toLowerCase()) && age > maxAgeMs;
+                return OUTPUT_EXTENSIONS.has(path.extname(name).toLowerCase()) && age > maxAgeMs;
             }
             if (stats.isDirectory() && ISOLATED_DIR_PATTERN.test(name) && age > isolatedMaxAgeMs) {
                 isolatedRemoved += 1;

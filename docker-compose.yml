@@ -9,17 +9,17 @@ services:
       - .env
     ports:
       - "127.0.0.1:3000:3000"
-    healthcheck:
-      test: ["CMD", "node", "-e", "const http=require('http');const req=http.get('http://127.0.0.1:3000/health',res=>process.exit(res.statusCode===200?0:1));req.on('error',()=>process.exit(1));req.setTimeout(5000,()=>{req.destroy();process.exit(1);});"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     pids_limit: 512
+    # Caps what a single hostile model can take from the host. The slicer child is killed first, not the API.
+    mem_limit: ${CONTAINER_MEMORY_LIMIT:-4g}
+    init: true
+    read_only: true
+    environment:
+      HOME: /tmp
     tmpfs:
       - /tmp
     logging:

@@ -27,10 +27,6 @@ PROJECT_ROOT = TESTS_ROOT.parent.parent.parent
 RESULTS_DIR = TESTS_ROOT.parent / "results"
 PRICING_ENDPOINT = "/pricing"
 REPORT_PATH = RESULTS_DIR / "pricing_cycle_test_result.md"
-LEGACY_REPORT_FILES = (
-    RESULTS_DIR / "pricing_cycle_test_report.json",
-    RESULTS_DIR / "pricing_cycle_test_report.md",
-)
 from common.env_utils import resolve_admin_key_candidates, resolve_base_url
 from common.http_utils import curl_json
 
@@ -280,9 +276,6 @@ def run_cycle_for_technology(base_url: str, technology: str, base_material: str,
 def _write_report(base_url: str, results: list[StepResult]) -> Path:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    for legacy_path in LEGACY_REPORT_FILES:
-        if legacy_path.exists():
-            legacy_path.unlink()
 
     generated_at = datetime.now(timezone.utc).isoformat()
     success_count = sum(1 for item in results if item.success)

@@ -30,7 +30,7 @@ input/direct/
 logs/
 
 # Documentation and non-runtime assets
-README.md
-LICENSE.md
+**/*.md
+.claude/
 tests/
 ops/

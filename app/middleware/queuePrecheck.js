@@ -3,7 +3,7 @@
  * so clients do not upload large files only to receive a queue rejection.
  */
 
-const { getClientIp } = require('../utils/client-ip');
+const { getClientKey } = require('../utils/client-ip');
 const { assertSliceQueueCapacity, toQueueErrorResponse } = require('../services/slice/queue');
 const { recordQueueRejection } = require('../services/metrics.service');
 
@@ -16,7 +16,7 @@ const { recordQueueRejection } = require('../services/metrics.service');
  */
 function sliceQueuePrecheck(req, res, next) {
     try {
-        assertSliceQueueCapacity(getClientIp(req));
+        assertSliceQueueCapacity(getClientKey(req));
         return next();
     } catch (err) {
         const mapped = toQueueErrorResponse(err);

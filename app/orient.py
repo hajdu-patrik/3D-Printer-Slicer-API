@@ -8,6 +8,8 @@ area and plate contact. No mesh repair of any kind is performed.
 import numpy as np
 import trimesh
 
+from memory_guard import raise_if_out_of_memory
+
 MAX_CANDIDATES = 12
 OVERHANG_NORMAL_Z = -float(np.sin(np.radians(45.0)))  # normals steeper than 45 deg from vertical
 PLATE_CONTACT_TOLERANCE_MM = 0.2
@@ -86,9 +88,8 @@ def find_best_orientation(mesh, technology='FDM'):
     candidates = [np.eye(3)]
     try:
         candidates.extend(_hull_candidate_rotations(mesh))
-    except MemoryError:
-        raise
     except Exception as exc:  # hull failure (degenerate/flat) -> keep original orientation
+        raise_if_out_of_memory(exc)
         print(f"[PYTHON ORIENT] Warning: convex hull candidates unavailable ({exc}). Keeping original.")
 
     base_vertices = np.asarray(mesh.vertices, dtype=np.float64)

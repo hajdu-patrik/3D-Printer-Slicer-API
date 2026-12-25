@@ -89,9 +89,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
-# 1. Create unprivileged user first
-RUN groupadd --system slicer \
-    && useradd --system --gid slicer --create-home --home-dir /home/slicer --shell /usr/sbin/nologin slicer
+# 1. Create unprivileged user first (fixed ids: the mounted host folders must belong to them)
+RUN groupadd --system --gid 999 slicer \
+    && useradd --system --uid 999 --gid slicer --create-home --home-dir /home/slicer --shell /usr/sbin/nologin slicer
 
 # 2. Install all runtime dependencies, Node.js, and perform aggressive cleanup in ONE layer
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \

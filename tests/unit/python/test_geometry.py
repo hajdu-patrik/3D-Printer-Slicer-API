@@ -18,6 +18,7 @@ sys.path.insert(0, str(APP_DIR))
 import gmsh  # noqa: E402
 import trimesh  # noqa: E402
 
+import memory_guard  # noqa: E402
 import worker  # noqa: E402
 from cad2stl import CadConversionError, convert_cad_to_stl  # noqa: E402
 from preprocess import (  # noqa: E402
@@ -179,6 +180,35 @@ class MeshTests(GeometryTestCase):
             convert_cad_to_stl(self.write("a.step", "ISO-10303-21;"), self.path("o.stl"))
         with mock.patch.dict(worker.OPERATIONS, transform=mock.Mock(side_effect=MemoryError)):
             self.assertEqual(worker._handle({"op": "transform", "args": {}})["code"], "MODEL_MEMORY_LIMIT_EXCEEDED")
+
+    def test_native_allocation_failures_count_as_out_of_memory(self):
+        for text in ("Standard_MMgrRaw::Allocate(): malloc failed", "std::bad_alloc", "Memory allocation failed : xmlSAX2"):
+            self.assertTrue(memory_guard.is_out_of_memory(RuntimeError(text)), text)
+        self.assertFalse(memory_guard.is_out_of_memory(RuntimeError("Could not read file")))
+        with mock.patch("cad2stl.gmsh.model.occ.importShapes", side_effect=Exception("malloc failed")):
+            with self.assertRaises(MemoryError):
+                convert_cad_to_stl(self.write("a.step", "ISO-10303-21;"), self.path("o.stl"))
+
+    @unittest.skipUnless(sys.platform == "linux", "needs an address-space limit")
+    def test_silent_failures_at_the_memory_limit_count_as_out_of_memory(self):
+        code = ("import resource, memory_guard\n"
+                "resource.setrlimit(resource.RLIMIT_AS, (300 << 20, 300 << 20))\n"
+                "print(memory_guard.is_out_of_memory(Exception('')))\n"
+                "block = bytearray(255 << 20)\ndel block\n"
+                "print(memory_guard.is_out_of_memory(Exception('')))\n")
+        output = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=APP_DIR, check=True).stdout
+        self.assertEqual(output.split(), ["False", "True"])
+
+    def test_metrics_see_one_closed_body_across_material_groups(self):
+        lines = trimesh.creation.box((10, 20, 30)).export(file_type="obj").splitlines()
+        faces = [line for line in lines if line.startswith("f ")]
+        others = [line for line in lines if not line.startswith("f ")]
+        source = self.write("two.obj", "\n".join(others + ["usemtl a"] + faces[:6] + ["usemtl b"] + faces[6:]) + "\n")
+        result = preprocess_model(source, self.path("o.stl"), auto_orient=False)
+        self.assertEqual((result["is_watertight"], result["volume_mm3"], result["triangle_count"]), (True, 6000.0, 12))
+
+        source = self.write("open.obj", "\n".join(others + ["usemtl a"] + faces[:6] + ["usemtl b"] + faces[6:11]) + "\n")
+        self.assertFalse(preprocess_model(source, self.path("o.stl"), auto_orient=False)["is_watertight"])
 
     def test_preview_is_a_png(self):
         width, height = render_preview(trimesh.creation.icosphere(), self.path("p.png"))

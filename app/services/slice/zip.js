@@ -84,7 +84,8 @@ async function withArchive(zipPath, task) {
         zipFile = await yauzl.openPromise(zipPath, { autoClose: false });
         return await task(zipFile, await listCheckedEntries(zipFile));
     } catch (err) {
-        if (err instanceof ArchiveError) throw err;
+        // A failed system call (for example a full disk) is our problem, not a bad archive.
+        if (err instanceof ArchiveError || err.syscall) throw err;
         throw new ArchiveError(`Unreadable ZIP archive: ${err.message}`);
     } finally {
         zipFile?.close();

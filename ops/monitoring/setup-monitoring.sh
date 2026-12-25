@@ -37,7 +37,7 @@ if [[ ! -f "$PROJECT_DIR/docker-compose.yml" ]]; then
 fi
 
 echo "[1/6] Starting monitoring profile (Uptime Kuma)..."
-docker compose -f "$PROJECT_DIR/docker-compose.yml" --profile monitoring up -d
+docker compose -f "$PROJECT_DIR/docker-compose.yml" --profile monitoring up -d uptime-kuma
 
 echo "[2/6] Installing Nginx + Certbot if missing..."
 apt-get update -y
@@ -59,7 +59,13 @@ nginx -t
 systemctl restart nginx
 
 echo "[5/6] Requesting TLS certificate..."
-certbot --nginx -d "${MONITOR_DOMAIN}" --non-interactive --agree-tos --register-unsafely-without-email --redirect || true
+certbot --nginx -d "${MONITOR_DOMAIN}" --non-interactive --agree-tos --register-unsafely-without-email --redirect || {
+  echo "Error: no TLS certificate. The site is served over plain HTTP, so the password would travel unencrypted."
+  echo "Check the DNS record of ${MONITOR_DOMAIN} and run this script again. The site is disabled until then."
+  rm -f "/etc/nginx/sites-enabled/${MONITOR_DOMAIN}"
+  systemctl reload nginx
+  exit 1
+}
 
 echo "[6/6] Verifying local monitor endpoint..."
 curl -fsS http://127.0.0.1:3001 >/dev/null

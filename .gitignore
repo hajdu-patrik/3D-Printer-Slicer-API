@@ -39,3 +39,4 @@ tests/testing-scripts/results/**
 
 # Config data
 configs/pricing.json
+configs/pricing.json.invalid-*

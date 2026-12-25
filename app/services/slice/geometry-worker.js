@@ -152,11 +152,15 @@ class GeometryWorkerPool {
         this.closed = false;
     }
 
-    /** Start standby workers up to the configured count. */
+    /** Start standby workers up to the configured count. A failed start never affects the running request. */
     refill() {
         this.standby = this.standby.filter((worker) => worker.alive);
-        while (!this.closed && this.standby.length < this.size) {
-            this.standby.push(this.createWorker());
+        try {
+            while (!this.closed && this.standby.length < this.size) {
+                this.standby.push(this.createWorker());
+            }
+        } catch (err) {
+            console.error(`[GEOMETRY] Could not start a standby worker: ${err.message}`);
         }
     }
 

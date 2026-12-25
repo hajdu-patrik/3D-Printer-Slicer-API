@@ -9,33 +9,42 @@ const { PricingCatalog } = require('./pricing/catalog');
 
 const pricingRepository = new PricingRepository({ filePath: PRICING_FILE });
 const pricingCatalog = new PricingCatalog(DEFAULT_PRICING);
+/** Last loaded or saved state; a change that cannot be saved falls back to it. */
+let persistedPricing = pricingCatalog.toStored();
 
 /**
- * Persist current in-memory pricing to disk.
+ * Persist current in-memory pricing to disk. When that fails the unsaved change is undone.
  * @returns {boolean} True when save succeeds, otherwise false.
  */
 function savePricingToDisk() {
     try {
-        pricingRepository.write(pricingCatalog.getPricing());
+        const stored = pricingCatalog.toStored();
+        pricingRepository.write(stored);
+        persistedPricing = stored;
         return true;
     } catch (err) {
         console.error(`[PRICING UPDATE] Failed to save pricing file (${PRICING_FILE}): ${err.message}`);
+        pricingCatalog.setPricing(persistedPricing);
         return false;
     }
 }
 
 /**
  * Load pricing configuration from disk and merge it with defaults.
- * A missing or unreadable file is replaced with the defaults.
+ * A missing file is created from the defaults; an invalid one is kept under another name first.
  * @returns {void}
  */
 function loadPricingFromDisk() {
     if (pricingRepository.exists()) {
         try {
             pricingCatalog.setPricing(pricingRepository.read());
+            persistedPricing = pricingCatalog.toStored();
             return;
         } catch (err) {
-            console.warn(`[PRICING UPDATE] Pricing file is unreadable, using defaults. Reason: ${err.message}`);
+            console.error(`[PRICING UPDATE] Pricing file is unreadable, using defaults. Reason: ${err.message}`);
+            pricingCatalog.resetToDefault();
+            persistedPricing = pricingCatalog.toStored();
+            if (!pricingRepository.setAsideInvalid(err)) return;
         }
     }
 

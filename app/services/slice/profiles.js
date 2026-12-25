@@ -84,13 +84,12 @@ function parsePlanarCoordinates(rawPoints) {
 }
 
 /**
- * Read INI file into lowercase key/value map.
- * @param {string} filePath INI file path.
- * @returns {Record<string, string>} Parsed INI map.
+ * Parse INI text into a key map (keys in lower case, comments ignored).
+ * @param {string} content INI text.
+ * @returns {Record<string, string>} Key-value map.
  */
-function readIniKeyValues(filePath) {
+function parseIniKeyValues(content) {
     const map = {};
-    const content = fs.readFileSync(filePath, 'utf8');
     const lines = content.split(/\r?\n/);
 
     for (const line of lines) {
@@ -106,6 +105,15 @@ function readIniKeyValues(filePath) {
     }
 
     return map;
+}
+
+/**
+ * Read an INI file into a key map.
+ * @param {string} filePath INI file path.
+ * @returns {Record<string, string>} Key-value map.
+ */
+function readIniKeyValues(filePath) {
+    return parseIniKeyValues(fs.readFileSync(filePath, 'utf8'));
 }
 
 /**
@@ -337,6 +345,11 @@ function resolvePrusaBedCenter(configPath) {
     return bedShape ? { x: bedShape.centerX, y: bedShape.centerY } : null;
 }
 
+/** PrusaSlicer patterns that work at 100 % density; it refuses every other one with an error. */
+const SOLID_FILL_PATTERNS = new Set([
+    'rectilinear', 'alignedrectilinear', 'monotonic', 'monotoniclines', 'concentric',
+    'hilbertcurve', 'archimedeanchords', 'octagramspiral'
+]);
 const MATERIAL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const PRINTER_PREFIX_PATTERN = /^([A-Za-z0-9]+)_(?:FDM|SLA)_/;
 
@@ -420,6 +433,9 @@ function writePrusaRuntimeProfile(baseConfigPath, technology, layerHeight, infil
 
     if (technology === 'FDM') {
         iniContent = upsertIniKey(iniContent, 'fill_density', infillPercentage);
+        if (infillPercentage === '100%' && !SOLID_FILL_PATTERNS.has(parseIniKeyValues(iniContent).fill_pattern)) {
+            iniContent = upsertIniKey(iniContent, 'fill_pattern', 'rectilinear');
+        }
     }
 
     fs.writeFileSync(runtimeProfilePath, iniContent);

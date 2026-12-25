@@ -49,4 +49,4 @@ function parseCsv(value) {
         .filter(Boolean);
 }
 
-module.exports = { parsePositiveInt, parseNonNegativeInt, parseTimerMs, parseCsv };
+module.exports = { MAX_TIMER_MS, parsePositiveInt, parseNonNegativeInt, parseTimerMs, parseCsv };

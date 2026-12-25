@@ -16,7 +16,21 @@ class PricingCatalog {
         this.defaultPricing = structuredClone(defaultPricing);
         this.defaultPricing.materialCost = normalizeMaterialCostSection(defaultPricing.materialCost);
         this.defaultPricing.setupFee = normalizeSetupFeeSection(defaultPricing.setupFee, { FDM: 0, SLA: 0 });
-        this.pricing = structuredClone(this.defaultPricing);
+        this.resetToDefault();
+    }
+
+    /**
+     * Defaults that still apply next to the stored materials: neither stored in any letter case nor deleted.
+     * @param {'FDM' | 'SLA'} technology Technology namespace.
+     * @param {Record<string, number> | undefined} stored Stored materials.
+     * @returns {Record<string, number>} Remaining default materials.
+     */
+    remainingDefaults(technology, stored) {
+        const taken = new Set(Object.keys(stored || {}).map((key) => this.normalizeMaterialToken(key)));
+        return Object.fromEntries(Object.entries(this.defaultPricing[technology]).filter(([key]) => {
+            const token = this.normalizeMaterialToken(key);
+            return !taken.has(token) && !this.removed[technology].has(token);
+        }));
     }
 
     /**
@@ -27,10 +41,15 @@ class PricingCatalog {
     setPricing(pricingPayload) {
         const fdmSource = pricingPayload?.FDM && typeof pricingPayload.FDM === 'object' ? pricingPayload.FDM : undefined;
         const slaSource = pricingPayload?.SLA && typeof pricingPayload.SLA === 'object' ? pricingPayload.SLA : undefined;
+        const removedTokens = (names) => new Set(Array.isArray(names) ? names.map((name) => this.normalizeMaterialToken(name)) : []);
 
+        this.removed = {
+            FDM: removedTokens(pricingPayload?.removedMaterials?.FDM),
+            SLA: removedTokens(pricingPayload?.removedMaterials?.SLA)
+        };
         this.pricing = {
-            FDM: { ...this.defaultPricing.FDM, ...fdmSource },
-            SLA: { ...this.defaultPricing.SLA, ...slaSource },
+            FDM: { ...this.remainingDefaults('FDM', fdmSource), ...fdmSource },
+            SLA: { ...this.remainingDefaults('SLA', slaSource), ...slaSource },
             materialCost: normalizeMaterialCostSection(pricingPayload?.materialCost),
             setupFee: normalizeSetupFeeSection(pricingPayload?.setupFee, this.defaultPricing.setupFee)
         };
@@ -42,6 +61,17 @@ class PricingCatalog {
      */
     resetToDefault() {
         this.pricing = structuredClone(this.defaultPricing);
+        this.removed = { FDM: new Set(), SLA: new Set() };
+    }
+
+    /**
+     * Get the payload to store. Deleted materials are listed, otherwise the defaults would bring them back.
+     * @returns {PricingMap & {removedMaterials?: {FDM: string[], SLA: string[]}}} Payload for setPricing().
+     */
+    toStored() {
+        const { FDM, SLA } = this.removed;
+        if (FDM.size + SLA.size === 0) return this.getPricing();
+        return { ...this.getPricing(), removedMaterials: { FDM: [...FDM], SLA: [...SLA] } };
     }
 
     /**
@@ -135,6 +165,7 @@ class PricingCatalog {
         const existingMaterialKey = this.findMaterialKey(technology, materialParam);
         const materialKey = existingMaterialKey || this.normalizeMaterialToken(materialParam);
         this.pricing[technology][materialKey] = price;
+        this.removed[technology].delete(this.normalizeMaterialToken(materialKey));
         return materialKey;
     }
 
@@ -146,6 +177,7 @@ class PricingCatalog {
      */
     removeMaterial(technology, materialKey) {
         delete this.pricing[technology][materialKey];
+        this.removed[technology].add(this.normalizeMaterialToken(materialKey));
         this.clearMaterialCost(technology, materialKey);
     }
 

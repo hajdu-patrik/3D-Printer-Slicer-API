@@ -84,3 +84,9 @@ test('a file that is not a ZIP is rejected as an archive error', async () => {
     fs.writeFileSync(zipPath, 'not a zip');
     await rejects(extractFirstSupportedFromZip(zipPath, []), 'INVALID_SOURCE_ARCHIVE', /Unreadable ZIP archive/);
 });
+
+test('a failed system call during extraction is not reported as a bad archive', async () => {
+    const zipPath = await createZip({ 'a.stl': 'solid' });
+    fs.writeFileSync(`${zipPath}_model.stl`, 'already there');
+    await assert.rejects(extractFirstSupportedFromZip(zipPath, []), (err) => err.code === 'EEXIST');
+});

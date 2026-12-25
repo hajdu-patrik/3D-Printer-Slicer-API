@@ -207,7 +207,8 @@ async function executeSliceRequest(request) {
     try {
         const artifacts = await produceArtifacts(request, outputPath, filesCleanupList);
         result = toSuccessResult(artifacts, options, false);
-        sliceResultCache.set(cacheKey, artifacts);
+        // A preview that failed once must not be missing from every later answer.
+        if (artifacts.preview || !options.includePreview) sliceResultCache.set(cacheKey, artifacts);
     } catch (err) {
         // A failed slicer may leave a truncated artifact behind.
         filesCleanupList.push(outputPath);

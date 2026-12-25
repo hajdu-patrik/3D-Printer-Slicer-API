@@ -317,7 +317,7 @@ function createSwaggerDocument(pricing) {
             delete: {
                 tags: ['Pricing'],
                 summary: 'Delete an FDM material price.',
-                description: 'Protected endpoint. Requires x-api-key header. Deleting default is forbidden.',
+                description: 'Protected endpoint. Requires x-api-key header. A deleted default material stays deleted after a restart.',
                 parameters: [
                     {
                         name: 'material',
@@ -329,7 +329,7 @@ function createSwaggerDocument(pricing) {
                 ],
                 responses: {
                     200: { description: 'Material deleted successfully' },
-                    400: { description: 'Validation error (including default deletion attempt)' },
+                    400: { description: 'Validation error' },
                     401: { description: 'Unauthorized' },
                     404: { description: 'Material not found' },
                     500: { description: 'Persistence error' }
@@ -375,7 +375,7 @@ function createSwaggerDocument(pricing) {
             delete: {
                 tags: ['Pricing'],
                 summary: 'Delete an SLA material price.',
-                description: 'Protected endpoint. Requires x-api-key header. Deleting default is forbidden.',
+                description: 'Protected endpoint. Requires x-api-key header. A deleted default material stays deleted after a restart.',
                 parameters: [
                     {
                         name: 'material',
@@ -387,7 +387,7 @@ function createSwaggerDocument(pricing) {
                 ],
                 responses: {
                     200: { description: 'Material deleted successfully' },
-                    400: { description: 'Validation error (including default deletion attempt)' },
+                    400: { description: 'Validation error' },
                     401: { description: 'Unauthorized' },
                     404: { description: 'Material not found' },
                     500: { description: 'Persistence error' }

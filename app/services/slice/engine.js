@@ -62,10 +62,12 @@ function buildPrusaArgs({ technology, configFile, outputPath, infillPercentage, 
     if (technology === 'SLA') {
         return [...args, '--export-sla', '--output', outputPath];
     }
+    // At 100 % only the runtime profile sets the density: PrusaSlicer checks the option without the fill pattern of the profile.
+    const density = infillPercentage === '100%' ? [] : ['--fill-density', infillPercentage];
     return [
         ...args,
         '--support-material', '--support-material-auto',
-        '--gcode-flavor', 'marlin', '--export-gcode', '--output', outputPath, '--fill-density', infillPercentage
+        '--gcode-flavor', 'marlin', '--export-gcode', '--output', outputPath, ...density
     ];
 }
 

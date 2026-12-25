@@ -5,11 +5,13 @@ process.env.ADMIN_API_KEY = process.env.ADMIN_API_KEY || 'unit-test-key';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const { parseSliceOptions } = require('../../app/services/slice/options');
 const { buildPrusaArgs, buildOrcaArgs } = require('../../app/services/slice/engine');
-const { resolvePrusaBedCenter, resolveMaterialOverlayPath } = require('../../app/services/slice/profiles');
+const { resolvePrusaBedCenter, resolveMaterialOverlayPath, writePrusaRuntimeProfile } = require('../../app/services/slice/profiles');
 
 const REPO = path.resolve(__dirname, '..', '..');
 
@@ -56,6 +58,7 @@ test('Prusa FDM args: --center from bed center, default 100,100 when null', () =
     assert.deepEqual(withCenter.slice(0, 4), ['--load', 'cfg.ini', '--center', '128,128']);
     assert.ok(withCenter.includes('--export-gcode'));
     assert.equal(withCenter[withCenter.indexOf('--fill-density') + 1], '20%');
+    assert.equal(buildPrusaArgs({ ...input, infillPercentage: '100%' }).includes('--fill-density'), false);
 
     const fallback = buildPrusaArgs({ ...input, bedCenter: null });
     assert.equal(fallback[fallback.indexOf('--center') + 1], '100,100');
@@ -85,6 +88,22 @@ test('resolvePrusaBedCenter reads bed_shape from FDM_0.2mm.ini', () => {
     assert.deepEqual(resolvePrusaBedCenter(path.join(REPO, 'configs', 'prusa', 'FDM_0.2mm.ini')), { x: 128, y: 128 });
     assert.equal(resolvePrusaBedCenter(path.join(REPO, 'configs', 'prusa', 'does-not-exist.ini')), null);
     assert.equal(resolvePrusaBedCenter(null), null);
+});
+
+test('a solid Prusa infill gets a pattern PrusaSlicer accepts', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const patternOf = (base, infill) => {
+        const target = path.join(dir, 'runtime.ini');
+        writePrusaRuntimeProfile(base, 'FDM', 0.2, infill, null, target);
+        return /^fill_pattern = (.*)$/m.exec(fs.readFileSync(target, 'utf8'))[1];
+    };
+    const base = path.join(__dirname, '..', '..', 'configs', 'prusa', 'FDM_0.2mm.ini');
+    assert.deepEqual([patternOf(base, '20%'), patternOf(base, '99%'), patternOf(base, '100%')], ['grid', 'grid', 'rectilinear']);
+
+    const custom = path.join(dir, 'custom.ini');
+    fs.writeFileSync(custom, 'fill_pattern = concentric\n');
+    assert.equal(patternOf(custom, '100%'), 'concentric');
 });
 
 test('material overlays are found in any letter case', () => {

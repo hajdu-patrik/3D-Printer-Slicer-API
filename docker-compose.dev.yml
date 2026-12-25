@@ -7,6 +7,7 @@ services:
       - ./app/app.js:/app/app.js
       - ./app/worker.py:/app/worker.py
       - ./app/cad2stl.py:/app/cad2stl.py
+      - ./app/memory_guard.py:/app/memory_guard.py
       - ./app/orient.py:/app/orient.py
       - ./app/preprocess.py:/app/preprocess.py
       - ./app/preview_render.py:/app/preview_render.py

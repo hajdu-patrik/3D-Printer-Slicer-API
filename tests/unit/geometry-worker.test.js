@@ -106,3 +106,10 @@ test('the pool skips dead standby workers and starts nothing after close', () =>
     pool.release(worker);
     assert.equal(pool.standby.length, 0);
 });
+
+test('a standby worker that cannot start does not affect the released request', () => {
+    const pool = new GeometryWorkerPool({ size: 1, createWorker: () => { throw new Error('spawn ENOMEM'); } });
+    let disposed = false;
+    pool.release({ dispose: () => { disposed = true; } });
+    assert.equal(disposed, true);
+});

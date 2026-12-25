@@ -13,6 +13,7 @@ import zipfile
 import numpy as np
 import trimesh
 
+from memory_guard import raise_if_out_of_memory
 from orient import apply_rotation, find_best_orientation
 
 
@@ -66,9 +67,8 @@ def load_mesh(input_path):
     os.stat(input_path)  # a missing file is an internal error, trimesh would report it as a bad mesh
     try:
         mesh = trimesh.load(input_path, resolver=NO_EXTERNAL_ASSETS)
-    except MemoryError:
-        raise
     except Exception as exc:
+        raise_if_out_of_memory(exc)
         raise SourceGeometryError(f"Invalid mesh file. {exc}") from exc
 
     if isinstance(mesh, trimesh.Scene):
@@ -93,15 +93,28 @@ def _metric(value):
     return round(value, 4) if math.isfinite(value) else 0.0
 
 
+def _with_shared_vertices(mesh):
+    """View of the mesh for the watertight check only; the exported model is never touched.
+
+    Parts of one body (for example OBJ material groups) are loaded with their own copies of the common vertices.
+    """
+    if mesh.is_watertight:
+        return mesh
+    merged = mesh.copy()
+    merged.merge_vertices(merge_tex=True, merge_norm=True)
+    return merged
+
+
 def build_result(mesh, **extra):
     """Collect dimensions (from trimesh bounds) and geometry stats."""
     x, y, z = mesh.extents
-    watertight = bool(mesh.is_watertight)
+    solid = _with_shared_vertices(mesh)
+    watertight = bool(solid.is_watertight)
     result = {
         "x": _metric(x),
         "y": _metric(y),
         "z": _metric(z),
-        "volume_mm3": _metric(abs(mesh.volume)) if watertight else 0.0,
+        "volume_mm3": _metric(abs(solid.volume)) if watertight else 0.0,
         "surface_area_mm2": _metric(mesh.area),
         "is_watertight": watertight,
         "triangle_count": int(len(mesh.faces)),
@@ -146,9 +159,8 @@ def preprocess_model(input_path, output_path, technology="FDM", auto_orient=True
                 "auto_oriented": details["candidate_index"] != 0,
                 "overhang_area_mm2": _metric(details["overhang_area_mm2"]),
             }
-        except MemoryError:
-            raise  # a skipped orientation would silently change the print time and price
         except Exception as exc:
+            raise_if_out_of_memory(exc)  # skipping it would silently change the print time and price
             print(f"[PYTHON PREPROCESS] Warning: orientation skipped ({exc}).")
     place_on_build_plate(mesh)
     mesh.export(output_path)

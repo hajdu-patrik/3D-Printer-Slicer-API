@@ -4,6 +4,8 @@ import os
 
 import gmsh
 
+from memory_guard import raise_if_out_of_memory
+
 # The import format is always chosen here and passed to gmsh explicitly. gmsh must never infer it from
 # the file name: anything it does not recognise is executed as a gmsh script.
 CAD_FORMATS = {".step": "step", ".stp": "step", ".igs": "iges", ".iges": "iges"}
@@ -77,9 +79,10 @@ def convert_cad_to_stl(input_path, output_path):
         _apply_adaptive_mesh_sizes()
         gmsh.model.mesh.generate(2)
         gmsh.write(os.path.abspath(output_path))
-    except (CadConversionError, MemoryError):
+    except CadConversionError:
         raise
     except Exception as exc:
+        raise_if_out_of_memory(exc)
         raise CadConversionError(f"Could not convert this CAD file. {exc}") from exc
     finally:
         gmsh.finalize()

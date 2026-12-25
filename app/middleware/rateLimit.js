@@ -4,7 +4,7 @@
 
 const { DEFAULTS } = require('../config/constants');
 const { getClientKey } = require('../utils/client-ip');
-const { parsePositiveInt } = require('../utils/env');
+const { parsePositiveInt, MAX_TIMER_MS } = require('../utils/env');
 
 /**
  * Build standardized 429 response payload used by rate-limit middleware.
@@ -41,7 +41,7 @@ class FixedWindowRateLimiter {
      * @returns {void}
      */
     startCleanup() {
-        const cleanupIntervalMs = Math.max(this.windowMs * 2, 60_000);
+        const cleanupIntervalMs = Math.min(Math.max(this.windowMs * 2, 60_000), MAX_TIMER_MS);
         setInterval(() => this.prune(Date.now()), cleanupIntervalMs).unref();
     }
 
@@ -110,7 +110,7 @@ class TokenBucketRateLimiter {
      * @returns {void}
      */
     startCleanup() {
-        const cleanupIntervalMs = Math.max(this.windowMs * 2, 60_000);
+        const cleanupIntervalMs = Math.min(Math.max(this.windowMs * 2, 60_000), MAX_TIMER_MS);
         setInterval(() => this.prune(Date.now()), cleanupIntervalMs).unref();
     }
 

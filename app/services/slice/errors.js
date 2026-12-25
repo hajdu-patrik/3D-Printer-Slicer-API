@@ -70,7 +70,7 @@ const FAILURE_RULES = Object.freeze([
     },
     {
         // SIGKILL that is not our own timeout comes from the out-of-memory killer.
-        matches: (err) => err.code === 'MODEL_MEMORY_LIMIT_EXCEEDED' || err.signal === 'SIGKILL',
+        matches: (err, output) => err.code === 'MODEL_MEMORY_LIMIT_EXCEEDED' || err.signal === 'SIGKILL' || output.includes('bad_alloc'),
         toError: createMemoryLimitError
     },
     {
@@ -88,10 +88,6 @@ const FAILURE_RULES = Object.freeze([
             'INVALID_SOURCE_ARCHIVE',
             'Uploaded ZIP file is invalid or does not contain a supported model file.'
         )
-    },
-    {
-        matches: (err, output) => output.includes('bad_alloc'),
-        toError: createMemoryLimitError
     },
     {
         matches: (err, output) => output.includes('unknown file format') && output.includes('input file must have'),

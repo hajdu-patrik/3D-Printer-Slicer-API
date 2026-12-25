@@ -166,7 +166,7 @@ Optional fields:
 
 - `layerHeight`
 - `material`
-- `infill` (`0`-`100`)
+- `infill` (`0`-`100`; at `100` PrusaSlicer gets the `rectilinear` pattern when the pattern of the profile does not support a solid fill)
 - `sizeUnit` (`mm` or `inch`)
 - `keepProportions` (`true`/`false`, default `true`)
 - `targetSizeX`, `targetSizeY`, `targetSizeZ` (target dimensions in selected unit)
@@ -457,6 +457,8 @@ Set the flat per-order setup fee for `FDM` or `SLA`.
 
 ### `DELETE /pricing/:technology/:material` (admin)
 
+The material stays deleted after a restart, default materials included (`removedMaterials` in `configs/pricing.json`), until it is created again.
+
 Delete existing material from selected technology.
 
 ---
@@ -575,6 +577,13 @@ cp configs/pricing.example.json configs/pricing.json
 `materialCost` and `setupFee` are optional; files without them keep working (cost and fee `0`).
 
 ### 3. Set at least `ADMIN_API_KEY` in `.env`
+
+On a Linux host with Docker, also give the runtime folders to the user of the container (uid and gid `999`). Otherwise uploads, results and price changes cannot be written:
+
+```bash
+mkdir -p input output
+sudo chown -R 999:999 input output configs
+```
 
 ### 4. Start the app
 

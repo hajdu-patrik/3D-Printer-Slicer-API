@@ -16,33 +16,12 @@ import sys
 # Must be set before numpy is imported: the matrices are tiny, extra BLAS threads only cost start-up time.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
+from memory_guard import is_out_of_memory, limit_address_space  # noqa: E402
+
 INVALID_SOURCE_GEOMETRY = "INVALID_SOURCE_GEOMETRY"
 MODEL_MEMORY_LIMIT_EXCEEDED = "MODEL_MEMORY_LIMIT_EXCEEDED"
 PROCESSING_FAILED = "PROCESSING_FAILED"
 MAX_ERROR_CHARS = 2000  # parsers quote the offending input, which can be as large as the upload
-
-
-def _physical_memory_bytes():
-    """Memory available to this container (cgroup v2 limit) or machine; None when unknown."""
-    limits = []
-    try:
-        limits.append(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
-        with open("/sys/fs/cgroup/memory.max", encoding="ascii") as file_obj:
-            limits.append(int(file_obj.read()))
-    except (AttributeError, OSError, ValueError):
-        pass
-    return min(limits, default=None)
-
-
-def _limit_address_space():
-    """Turn runaway allocations into a MemoryError here instead of an out-of-memory kill elsewhere."""
-    try:
-        import resource
-    except ImportError:  # not available on Windows
-        return
-    limit = _physical_memory_bytes()
-    if limit:
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
 
 def _convert_cad(args):
@@ -89,9 +68,9 @@ def _handle(request):
         return {"ok": True, "result": OPERATIONS[request["op"]](request["args"])}
     except (CadConversionError, SourceGeometryError) as exc:
         return _failure(INVALID_SOURCE_GEOMETRY, str(exc))
-    except MemoryError as exc:
-        return _failure(MODEL_MEMORY_LIMIT_EXCEEDED, f"{request['op']} ran out of memory. {exc}")
     except Exception as exc:
+        if is_out_of_memory(exc):
+            return _failure(MODEL_MEMORY_LIMIT_EXCEEDED, f"{request['op']} ran out of memory. {exc}")
         return _failure(PROCESSING_FAILED, f"{request['op']} failed. {type(exc).__name__}: {exc}")
 
 
@@ -99,7 +78,7 @@ def main():
     # Reserve the real stdout for the protocol; stray prints (also from native code) go to stderr.
     protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
-    _limit_address_space()
+    limit_address_space()
 
     # Warm-up: everything a request may need is imported before the first line arrives.
     import cad2stl  # noqa: F401

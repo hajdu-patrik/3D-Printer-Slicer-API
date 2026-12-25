@@ -83,6 +83,12 @@ test('pipeline failures map to stable codes without internal details', () => {
     assert.equal(codeOf({ code: 'INVALID_SOURCE_ARCHIVE' }).errorCode, 'INVALID_SOURCE_ARCHIVE');
     assert.equal(codeOf({ stderr: 'Process not compatible with printer.' }).errorCode, 'ORCA_PROFILE_INCOMPATIBLE');
     assert.equal(codeOf({ stderr: 'Unknown file format. Input file must have ...' }).errorCode, 'UNSUPPORTED_FILE_FORMAT');
+    const outOfMemory = [
+        { code: 'MODEL_MEMORY_LIMIT_EXCEEDED' }, { signal: 'SIGKILL', killed: false }, { stderr: "what():  std::bad_alloc" }
+    ];
+    for (const failure of outOfMemory) assert.equal(codeOf(failure).errorCode, 'MODEL_MEMORY_LIMIT_EXCEEDED');
+    assert.equal(toErrorResult(Object.assign(new Error('x'), outOfMemory[0]), 'x').status, 422);
+    assert.equal(codeOf({ killed: true, signal: 'SIGKILL' }).errorCode, 'FILE_PROCESSING_TIMEOUT');
     const unknown = codeOf({ stderr: 'segfault at 0x0' });
     assert.equal(unknown.errorCode, 'INTERNAL_PROCESSING_ERROR');
     assert.doesNotMatch(JSON.stringify(unknown), /internal|segfault|\/app/);

@@ -86,6 +86,8 @@ def find_best_orientation(mesh, technology='FDM'):
     candidates = [np.eye(3)]
     try:
         candidates.extend(_hull_candidate_rotations(mesh))
+    except MemoryError:
+        raise
     except Exception as exc:  # hull failure (degenerate/flat) -> keep original orientation
         print(f"[PYTHON ORIENT] Warning: convex hull candidates unavailable ({exc}). Keeping original.")
 

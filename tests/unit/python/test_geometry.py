@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 # APP_DIR=/app runs the tests against the code inside the container image.
@@ -17,6 +18,7 @@ sys.path.insert(0, str(APP_DIR))
 import gmsh  # noqa: E402
 import trimesh  # noqa: E402
 
+import worker  # noqa: E402
 from cad2stl import CadConversionError, convert_cad_to_stl  # noqa: E402
 from preprocess import (  # noqa: E402
     EmptyGeometryError, SourceGeometryError, load_mesh, preprocess_model, transform_model)
@@ -167,6 +169,16 @@ class MeshTests(GeometryTestCase):
         source.write_bytes(data)
         with self.assertRaises(SourceGeometryError):
             preprocess_model(str(source), self.path("o.stl"), max_container_bytes=5000)
+
+    def test_running_out_of_memory_is_never_reported_as_bad_geometry(self):
+        trimesh.creation.box((10, 20, 30)).export(self.path("box.stl"))
+        for target in ("preprocess.trimesh.load", "preprocess.find_best_orientation", "orient._hull_candidate_rotations"):
+            with self.subTest(target), mock.patch(target, side_effect=MemoryError), self.assertRaises(MemoryError):
+                preprocess_model(self.path("box.stl"), self.path("o.stl"))
+        with mock.patch("cad2stl.gmsh.model.occ.importShapes", side_effect=MemoryError), self.assertRaises(MemoryError):
+            convert_cad_to_stl(self.write("a.step", "ISO-10303-21;"), self.path("o.stl"))
+        with mock.patch.dict(worker.OPERATIONS, transform=mock.Mock(side_effect=MemoryError)):
+            self.assertEqual(worker._handle({"op": "transform", "args": {}})["code"], "MODEL_MEMORY_LIMIT_EXCEEDED")
 
     def test_preview_is_a_png(self):
         width, height = render_preview(trimesh.creation.icosphere(), self.path("p.png"))

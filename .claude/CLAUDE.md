@@ -118,7 +118,8 @@ Queue and rate behavior:
 - Rate-limit buckets are periodically pruned (max(windowMs * 2, 60000)).
 - SLICE_QUEUE_FULL returns HTTP 503.
 - SLICE_QUEUE_CLIENT_LIMIT returns HTTP 429.
-- SLICE_QUEUE_TIMEOUT returns HTTP 503.
+- SLICE_QUEUE_TIMEOUT returns HTTP 503 while the job is still waiting.
+- MODEL_MEMORY_LIMIT_EXCEEDED returns HTTP 422 when a step runs out of memory.
 - Queue pre-check middleware returns SLICE_QUEUE_FULL / SLICE_QUEUE_CLIENT_LIMIT before the upload body is accepted.
 - Job errors: INVALID_JOB_ID (400), JOB_NOT_FOUND (404), JOB_STORE_FULL (503), JOB_POLL_RATE_LIMIT_EXCEEDED (429).
 

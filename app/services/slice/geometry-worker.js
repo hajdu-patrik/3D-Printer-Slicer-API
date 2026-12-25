@@ -20,19 +20,21 @@ const MAX_REPLY_CHARS = 64 * 1024;
 const WORKER_COMMAND = Object.freeze([PYTHON_EXECUTABLE, path.join(APP_ROOT, 'worker.py')]);
 
 /**
- * Failure of one geometry step. `code` is set by the worker, `killed` marks a timeout.
+ * Failure of one geometry step. `code` is set by the worker, `killed` marks a timeout,
+ * `signal` a process that was ended from outside.
  */
 class GeometryStepError extends Error {
     /**
      * @param {string} message Failure description (logs only, never sent to clients).
-     * @param {{code?: string, stderr?: string, killed?: boolean}} [details] Classification data.
+     * @param {{code?: string, stderr?: string, killed?: boolean, signal?: string | null}} [details] Classification data.
      */
-    constructor(message, { code = 'PROCESSING_FAILED', stderr = '', killed = false } = {}) {
+    constructor(message, { code = 'PROCESSING_FAILED', stderr = '', killed = false, signal = null } = {}) {
         super(message);
         this.name = 'GeometryStepError';
         this.code = code;
         this.stderr = stderr;
         this.killed = killed;
+        this.signal = signal;
     }
 }
 
@@ -52,7 +54,7 @@ class GeometryWorker {
         preferAsOomVictim(this.child.pid);
 
         this.child.on('error', (err) => this.onExit(`could not start: ${err.message}`));
-        this.child.on('close', (code, signal) => this.onExit(`exited unexpectedly (code=${code}, signal=${signal})`));
+        this.child.on('close', (code, signal) => this.onExit(`exited unexpectedly (code=${code}, signal=${signal})`, signal));
         this.child.stdin.on('error', () => { /* reported through close */ });
         this.child.stderr.setEncoding('utf8').on('data', (chunk) => {
             this.stderrTail = (this.stderrTail + chunk).slice(-DEFAULTS.MAX_LOG_OUTPUT);
@@ -109,9 +111,13 @@ class GeometryWorker {
         }
     }
 
-    onExit(reason) {
+    onExit(reason, signal = null) {
+        const endedFromOutside = this.alive; // dispose() clears the flag first
         this.alive = false;
-        this.settle(new GeometryStepError(`Geometry worker ${reason}.`, { stderr: this.stderrTail }));
+        this.settle(new GeometryStepError(`Geometry worker ${reason}.`, {
+            stderr: this.stderrTail,
+            signal: endedFromOutside ? signal : null
+        }));
     }
 
     settle(error, result) {

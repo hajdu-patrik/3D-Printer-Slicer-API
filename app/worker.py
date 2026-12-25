@@ -17,6 +17,7 @@ import sys
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 INVALID_SOURCE_GEOMETRY = "INVALID_SOURCE_GEOMETRY"
+MODEL_MEMORY_LIMIT_EXCEEDED = "MODEL_MEMORY_LIMIT_EXCEEDED"
 PROCESSING_FAILED = "PROCESSING_FAILED"
 MAX_ERROR_CHARS = 2000  # parsers quote the offending input, which can be as large as the upload
 
@@ -88,6 +89,8 @@ def _handle(request):
         return {"ok": True, "result": OPERATIONS[request["op"]](request["args"])}
     except (CadConversionError, SourceGeometryError) as exc:
         return _failure(INVALID_SOURCE_GEOMETRY, str(exc))
+    except MemoryError as exc:
+        return _failure(MODEL_MEMORY_LIMIT_EXCEEDED, f"{request['op']} ran out of memory. {exc}")
     except Exception as exc:
         return _failure(PROCESSING_FAILED, f"{request['op']} failed. {type(exc).__name__}: {exc}")
 

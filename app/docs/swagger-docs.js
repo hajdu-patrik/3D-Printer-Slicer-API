@@ -103,7 +103,7 @@ function createSwaggerDocument(pricing) {
         429: { description: 'Rate limit exceeded or per-client queue limit reached' },
         503: { description: 'Slice queue full or queue wait timeout' },
         400: { description: 'Bad Request' },
-        422: { description: 'Model or profile validation failed (for example out-of-printer-bounds model).' },
+        422: { description: 'The model cannot be processed: for example out of printer bounds (MODEL_OUT_OF_PRINTER_BOUNDS), too slow (FILE_PROCESSING_TIMEOUT) or too large for the server memory (MODEL_MEMORY_LIMIT_EXCEEDED).' },
         500: { description: 'Server Error' }
     };
 

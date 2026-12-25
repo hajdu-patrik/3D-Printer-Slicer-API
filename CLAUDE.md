@@ -116,7 +116,7 @@ Behavior:
 - Expired in-memory rate-limit buckets are cleaned periodically at max(windowMs * 2, 60000).
 - Queue overflow returns SLICE_QUEUE_FULL (HTTP 503).
 - Per-client queue cap returns SLICE_QUEUE_CLIENT_LIMIT (HTTP 429).
-- Queue wait timeout returns SLICE_QUEUE_TIMEOUT (HTTP 503).
+- Queue wait timeout returns SLICE_QUEUE_TIMEOUT (HTTP 503) while the job is still waiting.
 
 Return and preserve queue/rate errors:
 - RATE_LIMIT_EXCEEDED
@@ -125,6 +125,7 @@ Return and preserve queue/rate errors:
 - SLICE_QUEUE_CLIENT_LIMIT
 - SLICE_QUEUE_TIMEOUT
 - FILE_PROCESSING_TIMEOUT
+- MODEL_MEMORY_LIMIT_EXCEEDED (HTTP 422)
 - JOB_POLL_RATE_LIMIT_EXCEEDED (HTTP 429)
 - JOB_STORE_FULL (HTTP 503), JOB_NOT_FOUND (404), INVALID_JOB_ID (400)
 

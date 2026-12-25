@@ -7,7 +7,12 @@ const { parsePositiveInt } = require('../../utils/env');
 
 const MAX_SLICE_QUEUE_LENGTH = parsePositiveInt(process.env.MAX_SLICE_QUEUE_LENGTH, DEFAULTS.MAX_SLICE_QUEUE_LENGTH);
 const MAX_SLICE_QUEUE_PER_IP = parsePositiveInt(process.env.MAX_SLICE_QUEUE_PER_IP, DEFAULTS.MAX_SLICE_QUEUE_PER_IP);
-const MAX_SLICE_QUEUE_WAIT_MS = parsePositiveInt(process.env.MAX_SLICE_QUEUE_WAIT_MS, DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS);
+/** Longest delay setTimeout supports; larger values would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_SLICE_QUEUE_WAIT_MS = Math.min(
+    parsePositiveInt(process.env.MAX_SLICE_QUEUE_WAIT_MS, DEFAULTS.MAX_SLICE_QUEUE_WAIT_MS),
+    MAX_TIMER_MS
+);
 const MAX_CONCURRENT_SLICES = parsePositiveInt(process.env.MAX_CONCURRENT_SLICES, DEFAULTS.MAX_CONCURRENT_SLICES);
 
 const sliceQueue = [];
@@ -114,27 +119,33 @@ function getTotalJobsForKey(queueKey) {
 }
 
 /**
+ * Reject a job that waited too long. It leaves the queue at once, so its place is free again.
+ * @param {{queueKey: string, reject: (err: Error) => void}} job Waiting job.
+ * @returns {void}
+ */
+function expireSliceJob(job) {
+    const index = sliceQueue.indexOf(job);
+    if (index === -1) return;
+    sliceQueue.splice(index, 1);
+    decrementKeyCount(queuedByKey, job.queueKey);
+    job.reject(new SliceQueueTimeoutError());
+}
+
+/**
  * Dispatch waiting slice jobs while free execution slots are available.
  * @returns {void}
  */
 function runNextSliceJob() {
     while (activeSliceJobs < MAX_CONCURRENT_SLICES && sliceQueue.length > 0) {
         const nextJob = sliceQueue.shift();
+        clearTimeout(nextJob.waitTimer);
         decrementKeyCount(queuedByKey, nextJob.queueKey);
-        const waitedMs = Date.now() - nextJob.enqueuedAt;
-
-        if (waitedMs > MAX_SLICE_QUEUE_WAIT_MS) {
-            nextJob.reject(new SliceQueueTimeoutError());
-            continue;
-        }
-
         activeSliceJobs += 1;
         incrementKeyCount(activeByKey, nextJob.queueKey);
 
-        nextJob
-            .task()
-            .then(nextJob.resolve)
-            .catch(nextJob.reject)
+        // The async wrapper keeps the slot accounting right even when a task throws synchronously.
+        (async () => nextJob.task())()
+            .then(nextJob.resolve, nextJob.reject)
             .finally(() => {
                 activeSliceJobs -= 1;
                 decrementKeyCount(activeByKey, nextJob.queueKey);
@@ -173,7 +184,9 @@ function enqueueSliceJob(task, options = {}) {
 
     return new Promise((resolve, reject) => {
         assertSliceQueueCapacity(queueKey);
-        sliceQueue.push({ task, resolve, reject, enqueuedAt: Date.now(), queueKey });
+        const job = { task, resolve, reject, queueKey };
+        job.waitTimer = setTimeout(() => expireSliceJob(job), MAX_SLICE_QUEUE_WAIT_MS);
+        sliceQueue.push(job);
         incrementKeyCount(queuedByKey, queueKey);
         runNextSliceJob();
     });

@@ -386,6 +386,7 @@ Notes:
 - `MODEL_DIMENSIONS_UNAVAILABLE`
 - `MODEL_OUT_OF_PRINTER_BOUNDS`
 - `FILE_PROCESSING_TIMEOUT`
+- `MODEL_MEMORY_LIMIT_EXCEEDED`
 - `SLICE_QUEUE_FULL`
 - `SLICE_QUEUE_CLIENT_LIMIT`
 - `SLICE_QUEUE_TIMEOUT`
@@ -398,8 +399,9 @@ Notes:
 - `ADMIN_RATE_LIMIT_EXCEEDED` -> HTTP `429`, includes `Retry-After` and `retryAfterSeconds`.
 - `SLICE_QUEUE_FULL` -> HTTP `503`.
 - `SLICE_QUEUE_CLIENT_LIMIT` -> HTTP `429`.
-- `SLICE_QUEUE_TIMEOUT` -> HTTP `503`.
+- `SLICE_QUEUE_TIMEOUT` -> HTTP `503`, sent as soon as a job has waited `MAX_SLICE_QUEUE_WAIT_MS`, also while other jobs still run.
 - `FILE_PROCESSING_TIMEOUT` -> HTTP `422`.
+- `MODEL_MEMORY_LIMIT_EXCEEDED` -> HTTP `422`.
 - Queue capacity (`SLICE_QUEUE_FULL`, `SLICE_QUEUE_CLIENT_LIMIT`) is pre-checked before the upload body is accepted.
 
 ---
@@ -526,6 +528,7 @@ Common slicing error responses:
 - `INVALID_SOURCE_ARCHIVE` → uploaded ZIP is invalid or does not contain a supported file.
 - `INVALID_SOURCE_GEOMETRY` → uploaded source geometry is invalid/non-printable and auto-repair is disabled.
 - `FILE_PROCESSING_TIMEOUT` (HTTP `422`) → processing exceeded 10 minutes for the uploaded file.
+- `MODEL_MEMORY_LIMIT_EXCEEDED` (HTTP `422`) → the model needs more memory than the server has (`CONTAINER_MEMORY_LIMIT`).
 
 ---
 

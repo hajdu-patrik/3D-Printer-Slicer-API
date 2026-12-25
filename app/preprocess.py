@@ -146,6 +146,8 @@ def preprocess_model(input_path, output_path, technology="FDM", auto_orient=True
                 "auto_oriented": details["candidate_index"] != 0,
                 "overhang_area_mm2": _metric(details["overhang_area_mm2"]),
             }
+        except MemoryError:
+            raise  # a skipped orientation would silently change the print time and price
         except Exception as exc:
             print(f"[PYTHON PREPROCESS] Warning: orientation skipped ({exc}).")
     place_on_build_plate(mesh)

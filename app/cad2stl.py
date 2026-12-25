@@ -77,7 +77,7 @@ def convert_cad_to_stl(input_path, output_path):
         _apply_adaptive_mesh_sizes()
         gmsh.model.mesh.generate(2)
         gmsh.write(os.path.abspath(output_path))
-    except CadConversionError:
+    except (CadConversionError, MemoryError):
         raise
     except Exception as exc:
         raise CadConversionError(f"Could not convert this CAD file. {exc}") from exc

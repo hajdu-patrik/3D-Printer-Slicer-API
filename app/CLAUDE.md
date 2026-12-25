@@ -165,7 +165,7 @@ This document describes the application runtime inside app/.
 
 ## Python Helper Scripts in app/
 
-- app/worker.py: worker entry point (JSON lines), warm imports, address-space limit, maps failures to INVALID_SOURCE_GEOMETRY / PROCESSING_FAILED.
+- app/worker.py: worker entry point (JSON lines), warm imports, address-space limit, maps failures to INVALID_SOURCE_GEOMETRY / MODEL_MEMORY_LIMIT_EXCEEDED / PROCESSING_FAILED. A MemoryError must never be reported as bad geometry or skip a step.
 - app/cad2stl.py: CAD-to-STL conversion with an explicit format allowlist (curvature-adaptive meshing sized from bbox diagonal, OCC healing options off).
 - app/preprocess.py: 3MF size check, mesh loading without external assets, orientation, plate placement, transform, metrics. No model healing.
 - app/orient.py: overhang-aware orientation candidate scoring.
@@ -216,8 +216,9 @@ Queue and rate status semantics:
 - ADMIN_RATE_LIMIT_EXCEEDED -> HTTP 429
 - SLICE_QUEUE_FULL -> HTTP 503
 - SLICE_QUEUE_CLIENT_LIMIT -> HTTP 429
-- SLICE_QUEUE_TIMEOUT -> HTTP 503
+- SLICE_QUEUE_TIMEOUT -> HTTP 503 (a timer per waiting job; it leaves the queue when the limit is reached)
 - FILE_PROCESSING_TIMEOUT -> HTTP 422
+- MODEL_MEMORY_LIMIT_EXCEEDED -> HTTP 422 (MemoryError in the worker, or a child ended by the out-of-memory killer)
 - JOB_POLL_RATE_LIMIT_EXCEEDED -> HTTP 429
 - JOB_STORE_FULL -> HTTP 503, JOB_NOT_FOUND -> HTTP 404, INVALID_JOB_ID -> HTTP 400
 

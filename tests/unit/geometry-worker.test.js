@@ -46,6 +46,18 @@ test('a hanging step is killed at the timeout', async () => {
     await assert.rejects(worker.run('echo', {}), /not running/);
 });
 
+test('only a worker killed from outside reports the signal', async () => {
+    const killed = createWorker();
+    const running = killed.run('hang', {});
+    killed.child.kill('SIGKILL');
+    await assert.rejects(running, (err) => err.signal === 'SIGKILL' && err.killed === false);
+
+    const disposed = createWorker();
+    const cancelled = disposed.run('hang', {});
+    disposed.dispose();
+    await assert.rejects(cancelled, (err) => err.signal === null);
+});
+
 test('a crashed worker or an unreadable reply rejects the step', async (t) => {
     await assert.rejects(createWorker().run('crash', {}), /exited unexpectedly \(code=3/);
     const worker = createWorker();

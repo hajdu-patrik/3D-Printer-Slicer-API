@@ -44,6 +44,18 @@ function createUnsupportedFormatError() {
 }
 
 /**
+ * Build the response for a model that needs more memory than the service has.
+ * @returns {RequestError} Error with the client response.
+ */
+function createMemoryLimitError() {
+    return new RequestError(
+        422,
+        'MODEL_MEMORY_LIMIT_EXCEEDED',
+        'Processing this model needs more memory than the server allows. Please reduce its triangle count or detail and try again.'
+    );
+}
+
+/**
  * Processing failures a client can act on, first match wins.
  * `output` is the lowercased message and process output of the failure.
  */
@@ -55,6 +67,11 @@ const FAILURE_RULES = Object.freeze([
             'FILE_PROCESSING_TIMEOUT',
             `Processing exceeded ${DEFAULTS.SLICE_TIMEOUT_MINUTES} minutes. The uploaded file may be too complex or invalid for automatic slicing. Please simplify or correct the file and try again.`
         )
+    },
+    {
+        // SIGKILL that is not our own timeout comes from the out-of-memory killer.
+        matches: (err) => err.code === 'MODEL_MEMORY_LIMIT_EXCEEDED' || err.signal === 'SIGKILL',
+        toError: createMemoryLimitError
     },
     {
         matches: (err) => err.code === 'INVALID_SOURCE_GEOMETRY',
@@ -73,6 +90,10 @@ const FAILURE_RULES = Object.freeze([
         )
     },
     {
+        matches: (err, output) => output.includes('bad_alloc'),
+        toError: createMemoryLimitError
+    },
+    {
         matches: (err, output) => output.includes('unknown file format') && output.includes('input file must have'),
         toError: createUnsupportedFormatError
     },
@@ -88,7 +109,7 @@ const FAILURE_RULES = Object.freeze([
 
 /**
  * Convert any pipeline failure into a `{status, body}` result. Internal details are only logged.
- * @param {Error & {stderr?: string, killed?: boolean, code?: string}} err Pipeline failure.
+ * @param {Error & {stderr?: string, killed?: boolean, signal?: string, code?: string}} err Pipeline failure.
  * @param {string} inputFile Uploaded input path (for the log).
  * @returns {{status: number, body: Record<string, unknown>}} Response.
  */

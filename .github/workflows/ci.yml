@@ -16,9 +16,9 @@ permissions:
 jobs:
   validate:
     name: Validate source files
-    # The owner's own pushes and pull requests run on the owner's machine while it is on (it keeps the variable LOCAL_RUNNER a few
-    # minutes ahead of the clock); anything else, forks and re-runs included, runs on GitHub's runner.
-    runs-on: ${{ github.run_attempt == 1 && github.actor == github.repository_owner && (github.event_name == 'push' && github.event.repository.pushed_at < fromJSON(vars.LOCAL_RUNNER || '{}').unix || github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.updated_at < fromJSON(vars.LOCAL_RUNNER || '{}').iso) && 'razerblade16-local' || 'ubuntu-latest' }}
+    # On the owner's machine while it is on, else on GitHub's runner: the machine keeps LOCAL_RUNNER_LEASE a few minutes ahead of GitHub's
+    # run numbers. A run left waiting by a machine that went off: cancel it, the third attempt always goes to GitHub.
+    runs-on: ${{ github.run_attempt < 3 && github.run_id < fromJSON(vars.LOCAL_RUNNER_LEASE || '0') && 'razerblade16-local' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - name: Checkout repository

@@ -73,7 +73,10 @@ jobs:
           for runner in slicing/unsupported_upload slicing/invalid_geometry pricing/pricing_cycle slicing/full_api admin/admin_output_files \
             queue/queue_concurrency rate_limit/rate_limit_regression; do
             echo "::group::$runner"
-            python "${runner}_test_runner.py" || failed+=("$runner")
+            # The runners before it have used up most of the slice limit (3 a minute), so the queue runner gets more tries.
+            options=()
+            [ "$runner" != queue/queue_concurrency ] || options=(--retry-on-429 10)
+            python "${runner}_test_runner.py" "${options[@]}" || failed+=("$runner")
             echo "::endgroup::"
           done
           [ ${#failed[@]} -eq 0 ] || { echo "Failed: ${failed[*]}"; exit 1; }

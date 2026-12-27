@@ -34,6 +34,10 @@ Tests the geometry steps (CAD conversion, mesh loading, transform, preview, work
 docker run --rm -e APP_DIR=/app -v "$PWD/tests/unit/python:/tests:ro" 3d-psa:latest python3 -m unittest discover -s /tests
 ```
 
+## Integration tests in CI
+
+`.github/workflows/integration.yml` builds the image and runs every runner below with a generated 20 mm cube.
+
 ## Prerequisites
 
 Start the API before running integration tests:

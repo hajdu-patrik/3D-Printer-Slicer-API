@@ -1,0 +1,95 @@
+name: Integration
+
+# The API in its real image, with both slicers, asked over HTTP. Only for changes the image or the runners see.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - app/**
+      - configs/**
+      - Dockerfile
+      - requirements.txt
+      - package.json
+      - package-lock.json
+      - .env.example
+      - tests/testing-scripts/**
+      - .github/workflows/integration.yml
+  workflow_dispatch:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: API with both slicers
+    # On the owner's machine while it is on, else on GitHub's runner: the machine keeps LOCAL_RUNNER_LEASE a few minutes ahead of GitHub's
+    # run numbers. A run left waiting by a machine that went off: cancel it, the third attempt always goes to GitHub.
+    runs-on: ${{ github.run_attempt < 3 && github.run_id < fromJSON(vars.LOCAL_RUNNER_LEASE || '0') && 'razerblade16-local' || 'ubuntu-latest' }}
+    # Long, as the wait for a free place on that machine counts, and a first image build takes five minutes.
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Make up the admin key and a model to slice
+        run: |
+          key=$(openssl rand -hex 24)
+          echo "::add-mask::$key"
+          sed "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$key/" .env.example > .env
+          python - <<'PY'
+          import itertools, pathlib
+          corners = list(itertools.product((0, 20), repeat=3))
+          lines = ["solid cube"]
+          for a, b, c, d in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+              for triangle in ((a, c, b), (a, d, c)):
+                  lines += ["facet normal 0 0 0", "outer loop", *("vertex %d %d %d" % corners[i] for i in triangle), "endloop", "endfacet"]
+          pathlib.Path("tests/testing-files/cube20.stl").write_text("\n".join([*lines, "endsolid cube", ""]))
+          PY
+
+      - name: Build the image
+        run: docker build --tag 3d-psa:ci .
+
+      - name: Start the API
+        run: |
+          docker rm --force slicer-ci >/dev/null 2>&1 || true
+          docker run --detach --name slicer-ci --env-file .env --publish 127.0.0.1:3000:3000 --memory 4g 3d-psa:ci
+          curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health
+
+      # The rate limit runner comes last, as it uses up the limits.
+      - name: Run the integration tests
+        working-directory: tests/testing-scripts
+        run: |
+          failed=()
+          for runner in slicing/unsupported_upload slicing/invalid_geometry pricing/pricing_cycle slicing/full_api admin/admin_output_files \
+            queue/queue_concurrency rate_limit/rate_limit_regression; do
+            echo "::group::$runner"
+            python "${runner}_test_runner.py" || failed+=("$runner")
+            echo "::endgroup::"
+          done
+          [ ${#failed[@]} -eq 0 ] || { echo "Failed: ${failed[*]}"; exit 1; }
+
+      - name: API log
+        if: failure()
+        run: docker logs --tail 200 slicer-ci
+
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-reports
+          path: tests/testing-scripts/results
+          retention-days: 7
+
+      - name: Remove the container
+        if: always()
+        run: docker rm --force slicer-ci

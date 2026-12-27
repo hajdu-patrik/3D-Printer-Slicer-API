@@ -238,5 +238,5 @@ Test organization:
 - Test runner reference: tests/README.md
 
 ## CI/CD
-- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax and runs the Node and Python unit suites on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets.
+- `.github/workflows/ci.yml` ("CI") is the only `.github` asset kept: it validates JS/Python syntax and runs the Node and Python unit suites on push to `main` and on manual dispatch. There is no automated deployment and the workflow uses no repository secrets. The owner's own pushes run on the owner's machine while it is on (`runs-on`), anything else on GitHub's runner.
 - Keep the workflow deterministic and minimal.

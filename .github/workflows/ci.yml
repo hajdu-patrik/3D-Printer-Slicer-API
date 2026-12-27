@@ -16,8 +16,10 @@ permissions:
 jobs:
   validate:
     name: Validate source files
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The owner's own pushes and pull requests run on the owner's machine while it is on (it keeps the variable LOCAL_RUNNER a few
+    # minutes ahead of the clock); anything else, forks and re-runs included, runs on GitHub's runner.
+    runs-on: ${{ github.run_attempt == 1 && github.actor == github.repository_owner && (github.event_name == 'push' && github.event.repository.pushed_at < fromJSON(vars.LOCAL_RUNNER || '{}').unix || github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.updated_at < fromJSON(vars.LOCAL_RUNNER || '{}').iso) && 'razerblade16-local' || 'ubuntu-latest' }}
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -44,9 +46,14 @@ jobs:
       - name: Validate Python syntax
         run: git ls-files -z '*.py' | xargs -0 python -m py_compile
 
-      - name: Run Python unit tests
+      # The owner's machine has these already, and no sudo.
+      - name: Install system libraries
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libgl1 libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgomp1
+
+      - name: Run Python unit tests
+        run: |
           python -m pip install --requirement requirements.txt
           python -m unittest discover --start-directory tests/unit/python

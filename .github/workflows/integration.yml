@@ -9,6 +9,7 @@ on:
       - app/**
       - configs/**
       - Dockerfile
+      - .dockerignore
       - requirements.txt
       - package.json
       - package-lock.json

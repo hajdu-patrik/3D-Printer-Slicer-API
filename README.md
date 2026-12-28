@@ -680,6 +680,8 @@ You can customize pricing, security, and slicing behavior without changing endpo
 - Python unit suite: `python -m unittest discover -s tests/unit/python` (needs `requirements.txt`), also run in CI.
 - Integration runners: see [`tests/README.md`](tests/README.md). Repeated identical slice requests return `cache_hit: true` unless `SLICE_RESULT_CACHE_TTL_MS=0`.
 
+---
+
 ## 🧪 Test publication policy
 
 - `tests/testing-scripts/` is intended to be public and versioned.

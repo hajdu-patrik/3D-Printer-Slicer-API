@@ -215,5 +215,5 @@ Public docs:
 - tests/README.md
 
 ## CI/CD
-- `.github/` holds two workflows. `.github/workflows/integration.yml` ("Integration") builds the image and runs the runners of `tests/testing-scripts/` against it with a made-up admin key and a generated cube, on a push to `main` that touches the app, its configs, the image or the runners, and on manual dispatch. `.github/workflows/ci.yml` ("CI") validates JS/Python syntax and runs the Node and Python unit suites on push to `main` and on manual dispatch. There is no automated deployment and neither workflow uses repository secrets. Both run on the owner's machine while that is on (`runs-on`), else on GitHub's runner.
+- `.github/` holds two workflows. `.github/workflows/integration.yml` ("Integration") builds the image and runs the runners of `tests/testing-scripts/` against it with a made-up admin key and a generated cube, on a push to `main` that touches the app, its configs, the image or the runners, and on manual dispatch. `.github/workflows/ci.yml` ("CI") validates JS/Python syntax and runs the Node and Python unit suites on push to `main`, on pull requests and on manual dispatch. There is no automated deployment and neither workflow uses repository secrets. Both run on the owner's machine while that is on (`runs-on`), else on GitHub's runner.
 - Keep the workflow deterministic and minimal.
